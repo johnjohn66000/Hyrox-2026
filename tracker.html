@@ -2766,8 +2766,19 @@ window.addEventListener('load',()=>syncAll().then(()=>renderDashboard()));
   const exoKey=n=>KEYMAP[baseName(n).toLowerCase()]||('pv_'+slug(baseName(n)));
   const SKIP_CARD=/^(Échauffement|Chronos cibles|Allure de course|Allure des courses|Transitions|Récup après le bloc|Retour au calme|Footing de fin|Séries de montée en charge|Repos|Lignes droites)/;
   const SKIP_GROUP=/^(Mobilité|Bilan de mobilité)/;
-  const toSec=v=>{v=String(v||'').trim().replace(',', '.');if(!v)return null;if(/^\d+(\.\d+)?$/.test(v))return Math.round(parseFloat(v)*60);const p=v.split(':').map(Number);if(p.some(isNaN))return null;return p.length===3?p[0]*3600+p[1]*60+p[2]:p.length===2?p[0]*60+p[1]:null;};
-  const fmt=s=>{if(s==null||!isFinite(s))return '';s=Math.round(s);const m=Math.floor(s/60),x=s%60;return m+':'+String(x).padStart(2,'0');};
+  // Temps saisis : « 42:30 », « 42'30 », « 42m30 », « 1:02:30 » ou chiffres seuls (« 4230 » = 42:30, « 130 » = 1:30).
+  // ctx 'long' (durée de séance, footing) : 1 à 3 chiffres seuls = minutes.
+  const toSec=(v,ctx)=>{v=String(v||'').trim().toLowerCase().replace(/\s/g,'');if(!v)return null;
+    v=v.replace(/[’'′]/g,':').replace(/h/g,':').replace(/(\d)m(?=\d)/g,'$1:').replace(/[ms"″]$/,'').replace(/,/g,'.');
+    if(/^\d+(\.\d+)?$/.test(v)){
+      if(v.includes('.')) return Math.round(parseFloat(v)*60);
+      if(ctx==='long'&&v.length<=3) return parseInt(v,10)*60;
+      if(v.length<=4){const n=v.padStart(4,'0');return parseInt(n.slice(0,2),10)*60+parseInt(n.slice(2),10);}
+      if(v.length<=6){const n=v.padStart(6,'0');return parseInt(n.slice(0,2),10)*3600+parseInt(n.slice(2,4),10)*60+parseInt(n.slice(4),10);}
+      return null;}
+    const p=v.split(':').filter(x=>x!=='').map(Number);if(!p.length||p.some(isNaN))return null;
+    return p.length===3?p[0]*3600+p[1]*60+p[2]:p.length===2?p[0]*60+p[1]:(ctx==='long'?p[0]*60:p[0]);};
+  const fmt=s=>{if(s==null||!isFinite(s))return '';s=Math.round(s);const h=Math.floor(s/3600),m=Math.floor((s%3600)/60),x=s%60;return h?h+':'+String(m).padStart(2,'0')+':'+String(x).padStart(2,'0'):m+':'+String(x).padStart(2,'0');};
   const num=v=>{v=String(v==null?'':v).replace(',','.').trim();return v===''||isNaN(+v)?null:+v;};
 
   async function loadPlan(){
@@ -2847,10 +2858,10 @@ window.addEventListener('load',()=>syncAll().then(()=>renderDashboard()));
 
   const FIELDS={
     force:[['kg','kg'],['reps','reps'],['rpe','RPE']],
-    force_time:[['kg','kg (opt.)'],['sec','durée s']],
+    force_time:[['kg','kg (opt.)'],['time','durée mm:ss']],
     rep_time:[['time','temps mm:ss']],
-    rep_dist:[['dist','distance m']],
-    continuous:[['km','km'],['min','durée min']],
+    rep_dist:[['time','temps mm:ss'],['dist','distance m']],
+    continuous:[['km','km'],['dur','durée h:mm:ss']],
     test:[['time','chrono mm:ss']],
     sled:[['time','temps mm:ss'],['kg','charge kg']],
     farmer:[['time','temps mm:ss'],['poses','poses']],
@@ -2886,7 +2897,7 @@ window.addEventListener('load',()=>syncAll().then(()=>renderDashboard()));
     if(prev) h+='<div class="etag etag-warn" style="display:inline-block;margin-bottom:.4rem">Déjà enregistrée : un nouvel enregistrement remplacera l’ancien.</div>';
     h+='<div style="display:grid;grid-template-columns:1fr 1fr;gap:.4rem">';
     h+='<div class="field"><label>Statut</label><select id="pv-statut"><option value="faite">Faite comme prévu</option><option value="modifiee">Modifiée</option><option value="sautee">Sautée</option></select></div>';
-    h+='<div class="field"><label>Durée réalisée (min)</label><input id="pv-duree" inputmode="decimal" value="'+CUR.minutes+'"></div>';
+    h+='<div class="field"><label>Durée réalisée (h:mm:ss)</label><input id="pv-duree" data-ctx="long" value="'+fmt(CUR.minutes*60)+'"></div>';
     h+='<div class="field"><label>RPE séance (1–10)</label><input id="pv-rpe" inputmode="decimal" placeholder="7"></div>';
     h+='<div class="field"><label>FC moyenne (option)</label><input id="pv-fc" inputmode="numeric" placeholder="—"></div>';
     h+='</div>';
@@ -2902,9 +2913,12 @@ window.addEventListener('load',()=>syncAll().then(()=>renderDashboard()));
         fl.forEach(x=>{
           let ph='';
           if(it.cat==='force'&&x[0]==='reps'&&r.planned) ph=r.planned;
-          if((it.cat==='rep_time'||it.cat==='rep_dist')&&r.planned) ph=(it.cat==='rep_time'?r.planned+' '+it.unit:'');
-          if(it.cat==='continuous'&&x[0]==='min'&&it.unit==='min'&&r.planned) ph=r.planned;
-          h+='<input style="'+inStyle+'" data-i="'+i+'" data-r="'+j+'" data-f="'+x[0]+'" placeholder="'+esc(ph)+'" inputmode="'+(x[0]==='time'?'text':'decimal')+'">';
+          if(it.cat==='rep_time'&&x[0]==='time') ph=r.planned?('temps des '+r.planned+' '+it.unit):'m:ss';
+          if(it.cat==='rep_dist'&&x[0]==='time'&&r.planned) ph=fmt(it.unit==='min'?r.planned*60:r.planned);
+          if(it.cat==='rep_dist'&&x[0]==='dist') ph='m';
+          if(it.cat==='continuous'&&x[0]==='dur') ph=(it.unit==='min'&&r.planned)?fmt(r.planned*60):'h:mm:ss';
+          if(x[0]==='time'&&!ph) ph='m:ss';
+          h+='<input style="'+inStyle+'" data-i="'+i+'" data-r="'+j+'" data-f="'+x[0]+'" data-ctx="'+(x[0]==='dur'?'long':'short')+'" placeholder="'+esc(ph)+'" inputmode="'+((x[0]==='time'||x[0]==='dur')?'text':'decimal')+'">';
         });
       });
       h+='</div>';
@@ -2915,6 +2929,9 @@ window.addEventListener('load',()=>syncAll().then(()=>renderDashboard()));
     h+='<button class="btn" id="pv-save">💾 Enregistrer cette séance du plan</button><div id="pv-feedback" style="font-family:monospace;font-size:11px;margin-top:.3rem"></div></div>';
     f.innerHTML=h;
     $('pv-save').addEventListener('click',save);
+    f.querySelectorAll('input[data-f="time"],input[data-f="dur"],#pv-duree').forEach(inp=>inp.addEventListener('blur',()=>{
+      const sec=toSec(inp.value,inp.dataset.ctx||'short'); if(inp.value.trim()&&sec!=null) inp.value=fmt(sec);
+      inp.style.borderColor=(inp.value.trim()&&sec==null)?'var(--am)':'';}));
     f.scrollIntoView({behavior:'smooth',block:'start'});
   }
 
@@ -2924,9 +2941,9 @@ window.addEventListener('load',()=>syncAll().then(()=>renderDashboard()));
       const sets=it.rows.map((r,j)=>{
         const o={tour:r.tour,planned:r.planned};
         (FIELDS[it.cat]||FIELDS.time).forEach(([k])=>{const v=val(i,j,k);if(v==='')return;
-          if(k==='time'){o.time_s=toSec(v);}else if(k==='km'){o.dist_m=Math.round((num(v)||0)*1000);}else if(k==='dist'){o.dist_m=num(v);}else if(k==='min'){o.time_s=Math.round((num(v)||0)*60);}else{o[k]=num(v);}});
+          if(k==='time'){o.time_s=toSec(v,'short');}else if(k==='dur'){o.time_s=toSec(v,'long');}else if(k==='km'){o.dist_m=Math.round((num(v)||0)*1000);}else if(k==='dist'){o.dist_m=num(v);}else{o[k]=num(v);}});
         if(it.cat==='rep_time'&&r.planned&&o.time_s){o.dist_m=it.unit==='km'?r.planned*1000:r.planned;}
-        if(it.cat==='rep_dist'&&r.planned&&o.dist_m){o.time_s=it.unit==='min'?r.planned*60:r.planned;}
+        if(it.cat==='rep_dist'&&r.planned&&o.dist_m&&!o.time_s){o.time_s=it.unit==='min'?r.planned*60:r.planned;}
         if(o.dist_m&&o.time_s){o.pace_s_km=Math.round(o.time_s/o.dist_m*1000);}
         return o;
       }).filter(o=>Object.keys(o).some(k=>!['tour','planned'].includes(k)));
@@ -2950,7 +2967,7 @@ window.addEventListener('load',()=>syncAll().then(()=>renderDashboard()));
     const rpe=num($('pv-rpe').value);
     if(statut!=='sautee'&&(rpe==null||rpe<1||rpe>10)){fb.innerHTML='<span style="color:var(--am)">Indique le RPE de la séance (1 à 10).</span>';return;}
     const blocks=statut==='sautee'?[]:collect();
-    const entry={id:Date.now(),date:CUR.date,type:mapType(CUR),duree:statut==='sautee'?0:(num($('pv-duree').value)||null),rpe:statut==='sautee'?null:rpe,
+    const entry={id:Date.now(),date:CUR.date,type:mapType(CUR),duree:statut==='sautee'?0:(toSec($('pv-duree').value,'long')!=null?Math.round(toSec($('pv-duree').value,'long')/6)/10:null),duree_s:statut==='sautee'?0:toSec($('pv-duree').value,'long'),rpe:statut==='sautee'?null:rpe,
       qualite:'',comment:$('pv-comment').value.trim(),fc_avg:num($('pv-fc').value),
       plan:'varsovie',seance_id:CUR.id,semaine:CUR.week,kind:CUR.kind,slot:CUR.slot,titre:CUR.title,planned_min:CUR.minutes,statut,blocks};
     // Champs compatibles avec le Bilan et l'historique existants
