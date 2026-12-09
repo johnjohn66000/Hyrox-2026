@@ -253,8 +253,15 @@ hr.div{border:0;border-top:1px solid var(--bo);margin:.4rem 0}
 
   <!-- LOG ENTRAÎNEMENT -->
   <div id="log-training">
+    <div class="card" id="pv-card">
+      <div class="card-title">Séance du plan Varsovie</div>
+      <div class="field"><label>Jour</label><input type="date" id="pv-date"></div>
+      <div id="pv-list"><div style="font-family:monospace;font-size:11px;color:var(--tx3)">Chargement du plan…</div></div>
+      <div id="pv-form"></div>
+    </div>
+
     <div class="card">
-      <div class="card-title">Loguer une séance</div>
+      <div class="card-title">Loguer une séance hors plan</div>
 
       <div class="field">
         <label>Date</label>
@@ -971,7 +978,7 @@ const RPE_CIBLES = {
 
 const TYPE_ICONS = {
   vma:'⚡', tempo:'🏃', z2:'🚶', long:'🛤️', compromised:'💥',
-  simulation:'🏁', str_bas:'🦵', str_haut:'💪', str_full:'🏋️',
+  simulation:'🏁', stations:'🏋️', str_bas:'🦵', str_haut:'💪', str_full:'🏋️',
   ergo:'🚣', bike:'🚴', mob:'🧘', poids:'⚖️', test:'🎯', race:'🏆'
 };
 
@@ -1982,9 +1989,10 @@ function openHistoryDetail(idOrIndex, cat) {
   let title = 'Détail';
   let body = '';
   if (cat === 'training') {
-    const typeLabels = {vma:'VMA',tempo:'Tempo',z2:'Zone 2',long:'Longue',bike:'Vélo',ergo:'Ergo',compromised:'Compromised',simulation:'Simulation',str_bas:'H-B Bas',str_haut:'H-B Haut',str_full:'Full body',mob:'Mobilité'};
-    title = `${typeLabels[item.type] || item.type || 'Séance'} — ${fmtDate(item.date)}`;
+    const typeLabels = {vma:'VMA',tempo:'Tempo',z2:'Zone 2',long:'Longue',bike:'Vélo',ergo:'Ergo',compromised:'Compromised',simulation:'Simulation',stations:'Stations',str_bas:'H-B Bas',str_haut:'H-B Haut',str_full:'Full body',mob:'Mobilité'};
+    title = `${item.titre || typeLabels[item.type] || item.type || 'Séance'} — ${fmtDate(item.date)}`;
     body += detailField('Date', item.date);
+    if (item.seance_id) { body += detailField('Séance du plan', 'S'+item.semaine+' · '+item.seance_id); body += detailField('Statut', {faite:'Faite comme prévu',modifiee:'Modifiée',sautee:'Sautée'}[item.statut]||item.statut); body += detailField('Durée prévue', item.planned_min ? item.planned_min + ' min' : ''); }
     body += detailField('Durée', item.duree ? item.duree + ' min' : '');
     body += detailField('RPE', item.rpe);
     body += detailField('Qualité', item.qualite);
@@ -2000,7 +2008,8 @@ function openHistoryDetail(idOrIndex, cat) {
     body += detailField('BBJ', item.sp_bbj);
     body += detailField('WB 100', item.sp_wb);
     body += item.comment ? `<div style="margin-top:.6rem;background:var(--bg2);border:1px solid var(--bo2);border-radius:8px;padding:.55rem;font-size:12px;color:var(--tx3);line-height:1.4"><b style="color:var(--tx)">Commentaire</b><br>${escapeHtml(item.comment)}</div>` : '';
-    body += `<div style="margin-top:.75rem"><div style="font-size:12px;font-weight:800;color:var(--tx);margin-bottom:.35rem">Exercices & séries</div>${renderTrainingExercisesDetail(item)}</div>`;
+    if (item.blocks && item.blocks.length && typeof pvRenderBlocks === 'function') body += pvRenderBlocks(item);
+    else body += `<div style="margin-top:.75rem"><div style="font-size:12px;font-weight:800;color:var(--tx);margin-bottom:.35rem">Exercices & séries</div>${renderTrainingExercisesDetail(item)}</div>`;
   } else if (cat === 'test') {
     const c = CIBLES[item.type];
     title = `Test — ${c?.label || item.type || ''}`;
@@ -2052,7 +2061,7 @@ function renderHistory(filter) {
 
   if (filter !== 'all') {
     const map = {run:['vma','tempo','z2','long','bike','ergo'], str:['str_bas','str_haut','str_full'],
-      sp:['compromised','simulation'], test:['_cat=test']};
+      sp:['compromised','simulation','stations'], test:['_cat=test']};
     if (filter === 'test') items = items.filter(t=>t._cat==='test');
     else items = items.filter(t => (map[filter]||[]).includes(t.type));
   }
@@ -2085,8 +2094,9 @@ function renderHistory(filter) {
       }
     } else {
       const typeLabels = {vma:'VMA',tempo:'Tempo',z2:'Zone 2',long:'Longue',bike:'Vélo',ergo:'Ergo',compromised:'Compromised',
-        simulation:'Simulation',str_bas:'H-B Bas',str_haut:'H-B Haut',str_full:'Full body',mob:'Mobilité'};
-      title = typeLabels[item.type] || item.type || 'Séance';
+        simulation:'Simulation',stations:'Stations',str_bas:'H-B Bas',str_haut:'H-B Haut',str_full:'Full body',mob:'Mobilité'};
+      title = item.titre || typeLabels[item.type] || item.type || 'Séance';
+      if (item.statut === 'sautee') title += ' — sautée';
       if (item.duree) title += ` — ${item.duree} min`;
       meta = fmtDate(item.date);
       if (item.rpe) {
@@ -2732,6 +2742,290 @@ function renderMensur() {
 // Init
 showTab('dashboard');
 window.addEventListener('load',()=>syncAll().then(()=>renderDashboard()));
+</script>
+<script id="pv-plan-log">
+// ═══════════════════════════════════════════════════════════════
+// SÉANCES DU PLAN VARSOVIE → ENREGISTREMENT RELIÉ AU PLAN
+// Chaque séance enregistrée porte l'identifiant de la séance du plan
+// (seance_id), son type exact et le détail par exercice / station.
+// ═══════════════════════════════════════════════════════════════
+(function(){
+  'use strict';
+  const PLAN_URL='plan-varsovie.html';
+  let PLAN_DOC=null, CUR=null;
+  const $=id=>document.getElementById(id);
+  const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const txt=el=>el?el.textContent.replace(/\s+/g,' ').trim():'';
+  const slug=s=>s.normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_|_$/g,'');
+  const todayISO=()=>{const d=new Date();d.setMinutes(d.getMinutes()-d.getTimezoneOffset());return d.toISOString().slice(0,10);};
+  // Clés historiques du tracker (continuité avec Barcelone) ; sinon clé dérivée du nom du plan.
+  const KEYMAP={'back squat':'squat','front squat':'front_squat','soulevé de terre jambes semi-tendues':'rdl','hip thrust barre':'hip_thrust',
+    'fentes bulgares haltères':'bulgarian','mollets debout':'mollets','développé couché':'bench','tractions lestées':'pullup',
+    'strict press':'press','push press':'push_press','dips lestés':'dips','face pull':'face_pull','curl biceps barre':'curl'};
+  const baseName=n=>String(n).split(' — ')[0].trim();
+  const exoKey=n=>KEYMAP[baseName(n).toLowerCase()]||('pv_'+slug(baseName(n)));
+  const SKIP_CARD=/^(Échauffement|Chronos cibles|Allure de course|Allure des courses|Transitions|Récup après le bloc|Retour au calme|Footing de fin|Séries de montée en charge|Repos|Lignes droites)/;
+  const SKIP_GROUP=/^(Mobilité|Bilan de mobilité)/;
+  const toSec=v=>{v=String(v||'').trim().replace(',', '.');if(!v)return null;if(/^\d+(\.\d+)?$/.test(v))return Math.round(parseFloat(v)*60);const p=v.split(':').map(Number);if(p.some(isNaN))return null;return p.length===3?p[0]*3600+p[1]*60+p[2]:p.length===2?p[0]*60+p[1]:null;};
+  const fmt=s=>{if(s==null||!isFinite(s))return '';s=Math.round(s);const m=Math.floor(s/60),x=s%60;return m+':'+String(x).padStart(2,'0');};
+  const num=v=>{v=String(v==null?'':v).replace(',','.').trim();return v===''||isNaN(+v)?null:+v;};
+
+  async function loadPlan(){
+    if(PLAN_DOC) return PLAN_DOC;
+    const r=await fetch(PLAN_URL,{cache:'no-cache'});
+    if(!r.ok) throw new Error('plan '+r.status);
+    PLAN_DOC=new DOMParser().parseFromString(await r.text(),'text/html');
+    registerExos();
+    return PLAN_DOC;
+  }
+
+  // Noms d'exercices identiques au plan dans les listes du tracker.
+  function registerExos(){
+    if(typeof EXO_NAMES!=='object') return;
+    const names=new Set();
+    PLAN_DOC.querySelectorAll('.ss[data-kind="MUSC"] .step-name').forEach(n=>{const b=baseName(txt(n));if(b&&!SKIP_CARD.test(b))names.add(b);});
+    const list=[...names].sort((a,b)=>a.localeCompare(b,'fr'));
+    list.forEach(n=>{EXO_NAMES[exoKey(n)]=n;});
+    ['str-add-select','ch-exo'].forEach(id=>{
+      const sel=$(id); if(!sel||sel.querySelector('optgroup[data-pv]')) return;
+      const g=document.createElement('optgroup'); g.label='Plan Varsovie'; g.setAttribute('data-pv','1');
+      list.forEach(n=>{const o=document.createElement('option');o.value=exoKey(n);o.textContent=n;g.appendChild(o);});
+      sel.insertBefore(g,sel.children[1]||null);
+    });
+  }
+
+  function parseDose(d){
+    const parts=String(d).split('+').map(x=>x.trim()).filter(Boolean);
+    const reps=[];let unit='';
+    for(const p of parts){
+      let m=p.match(/^(\d+)\s*×\s*([\d\s ,.]+?)\s*(min|s|km|m|reps)?(\s|$|\/|·)/);
+      if(m){const n=+m[1],v=parseFloat(m[2].replace(/[\s ]/g,'').replace(',','.'));unit=m[3]||unit||'reps';for(let i=0;i<n;i++)reps.push(v);continue;}
+      m=p.match(/^([\d\s ,.]+?)\s*(min|s|km|m|reps)(\s|$|·|\/)/);
+      if(m){reps.push(parseFloat(m[1].replace(/[\s ]/g,'').replace(',','.')));unit=m[2];continue;}
+      if(!reps.length) reps.push(null);
+    }
+    return {reps:reps.length?reps:[null],unit};
+  }
+
+  function category(kind,name,unit){
+    if(kind==='MUSC') return (unit==='s'||unit==='min')?'force_time':'force';
+    if(/^Test/.test(name)) return 'test';
+    if(/^Sled (push|pull)/.test(name)) return 'sled';
+    if(/^Farmer/.test(name)) return 'farmer';
+    if(/^Wall balls/.test(name)) return 'wb';
+    if(kind==='SPÉ') return 'time';
+    if(/^(Footing|Endurance|Vélo|Marche)/.test(name)) return 'continuous';
+    if(unit==='min'||unit==='s') return 'rep_dist';
+    if(unit==='m'||unit==='km') return 'rep_time';
+    return 'continuous';
+  }
+
+  function parseSession(id){
+    const el=PLAN_DOC.getElementById('seance-'+id); if(!el) return null;
+    const wk=el.closest('.wk');
+    const s={id,date:el.dataset.date,slot:el.dataset.slot,kind:el.dataset.kind,minutes:+el.dataset.minutes||0,
+      title:txt(el.querySelector('.ss-title')),week:wk?+wk.dataset.week:null,items:[]};
+    const handle=(card,mult,prefix)=>{
+      const name=txt(card.querySelector('.step-name')); if(!name||SKIP_CARD.test(name)) return;
+      const dose=txt(card.querySelector('.step-dose')); const rest=txt(card.querySelector('.step-rest')).replace(/^Récup\s*/,'');
+      const pd=parseDose(dose); const cat=category(s.kind,name,pd.unit);
+      let reps=pd.reps;
+      if(cat==='continuous'||cat==='test'||cat==='time'||cat==='farmer'||cat==='wb') reps=[pd.reps.reduce((a,b)=>a+(b||0),0)||pd.reps[0]];
+      const rows=[];for(let t=0;t<mult;t++)reps.forEach(v=>rows.push({tour:mult>1?t+1:null,planned:v}));
+      s.items.push({label:(prefix?prefix+' · ':'')+name,name,dose,rest,unit:pd.unit,cat,rows});
+    };
+    el.querySelectorAll('.exo-list > .exo-row').forEach(row=>{
+      const grp=row.querySelector(':scope > .step-group');
+      if(grp){
+        const gt=txt(grp.querySelector('.step-group-title')); if(SKIP_GROUP.test(gt)) return;
+        const m=gt.match(/^(?:Bloc \d+ — )?(\d+) tours/); const mult=m?+m[1]:1; const pre=(gt.match(/^Bloc \d+/)||[''])[0];
+        grp.querySelectorAll('.step-card').forEach(c=>handle(c,mult,pre));
+      }else{const c=row.querySelector(':scope > .step-card'); if(c) handle(c,1,'');}
+    });
+    return s;
+  }
+
+  const FIELDS={
+    force:[['kg','kg'],['reps','reps'],['rpe','RPE']],
+    force_time:[['kg','kg (opt.)'],['sec','durée s']],
+    rep_time:[['time','temps mm:ss']],
+    rep_dist:[['dist','distance m']],
+    continuous:[['km','km'],['min','durée min']],
+    test:[['time','chrono mm:ss']],
+    sled:[['time','temps mm:ss'],['kg','charge kg']],
+    farmer:[['time','temps mm:ss'],['poses','poses']],
+    wb:[['time','temps mm:ss'],['reps','reps valides'],['pauses','pauses']],
+    time:[['time','temps mm:ss']]
+  };
+  const inStyle='width:100%;background:var(--bg3);border:1px solid var(--bo2);border-radius:6px;padding:.35rem .4rem;color:var(--tx);font-family:monospace;font-size:12px;outline:none';
+
+  function loggedFor(id){const db=loadDB();return (db.trainings||[]).filter(t=>t.seance_id===id);}
+
+  function renderList(){
+    const box=$('pv-list'); if(!box||!PLAN_DOC) return;
+    const d=$('pv-date').value||todayISO();
+    const ss=[...PLAN_DOC.querySelectorAll('.ss[data-date="'+d+'"]')].filter(e=>(+e.dataset.minutes||0)>0);
+    if(!ss.length){box.innerHTML='<div style="font-family:monospace;font-size:11px;color:var(--tx3)">Aucune séance prévue ce jour-là dans le plan Varsovie.</div>';return;}
+    box.innerHTML=ss.map(e=>{
+      const id=e.id.replace('seance-',''); const done=loggedFor(id).length>0;
+      return '<button class="btn btn-sec" style="text-align:left;margin-top:.35rem" data-pv-open="'+esc(id)+'">'+(done?'✅ ':'➕ ')+esc((e.dataset.slot||'').toUpperCase()+' · '+txt(e.querySelector('.ss-title')))+'</button>';
+    }).join('');
+    box.querySelectorAll('[data-pv-open]').forEach(b=>b.addEventListener('click',()=>openSession(b.getAttribute('data-pv-open'))));
+  }
+
+  async function openSession(id){
+    try{await loadPlan();}catch(e){$('pv-form').innerHTML='<div class="etag etag-warn">Plan introuvable : '+esc(e.message)+'</div>';return;}
+    CUR=parseSession(id);
+    const f=$('pv-form');
+    if(!CUR){f.innerHTML='<div class="etag etag-warn">Séance '+esc(id)+' absente du plan.</div>';return;}
+    $('pv-date').value=CUR.date; renderList();
+    const prev=loggedFor(id)[0];
+    let h='<div style="border-top:1px solid var(--bo2);margin-top:.6rem;padding-top:.6rem">';
+    h+='<div style="font-family:monospace;font-size:10px;color:var(--tx3)">S'+esc(CUR.week)+' · '+esc(CUR.date)+' · '+esc((CUR.slot||'').toUpperCase())+' · '+esc(CUR.kind)+' · prévu '+CUR.minutes+' min</div>';
+    h+='<div style="font-weight:700;margin:.2rem 0 .5rem">'+esc(CUR.title)+'</div>';
+    if(prev) h+='<div class="etag etag-warn" style="display:inline-block;margin-bottom:.4rem">Déjà enregistrée : un nouvel enregistrement remplacera l’ancien.</div>';
+    h+='<div style="display:grid;grid-template-columns:1fr 1fr;gap:.4rem">';
+    h+='<div class="field"><label>Statut</label><select id="pv-statut"><option value="faite">Faite comme prévu</option><option value="modifiee">Modifiée</option><option value="sautee">Sautée</option></select></div>';
+    h+='<div class="field"><label>Durée réalisée (min)</label><input id="pv-duree" inputmode="decimal" value="'+CUR.minutes+'"></div>';
+    h+='<div class="field"><label>RPE séance (1–10)</label><input id="pv-rpe" inputmode="decimal" placeholder="7"></div>';
+    h+='<div class="field"><label>FC moyenne (option)</label><input id="pv-fc" inputmode="numeric" placeholder="—"></div>';
+    h+='</div>';
+    CUR.items.forEach((it,i)=>{
+      const fl=FIELDS[it.cat]||FIELDS.time;
+      h+='<div style="margin:.6rem 0 .2rem;font-family:monospace;font-size:12px"><b>'+esc(it.label)+'</b> <span style="color:var(--tx3)">· prévu '+esc(it.dose)+(it.rest?' · récup '+esc(it.rest):'')+'</span></div>';
+      h+='<div style="display:grid;grid-template-columns:2.2rem repeat('+fl.length+',1fr);gap:.25rem;align-items:center">';
+      h+='<span></span>'+fl.map(x=>'<span style="font-family:monospace;font-size:9px;color:var(--tx4);text-transform:uppercase">'+esc(x[1])+'</span>').join('');
+      it.rows.forEach((r,j)=>{
+        const maxT=it.rows[it.rows.length-1].tour||1, per=it.rows.length/maxT;
+        const lab=r.tour?('T'+r.tour+(per>1?'.'+((j%per)+1):'')):(it.rows.length>1?'#'+(j+1):'—');
+        h+='<span style="font-family:monospace;font-size:10px;color:var(--tx3)">'+esc(lab||'—')+'</span>';
+        fl.forEach(x=>{
+          let ph='';
+          if(it.cat==='force'&&x[0]==='reps'&&r.planned) ph=r.planned;
+          if((it.cat==='rep_time'||it.cat==='rep_dist')&&r.planned) ph=(it.cat==='rep_time'?r.planned+' '+it.unit:'');
+          if(it.cat==='continuous'&&x[0]==='min'&&it.unit==='min'&&r.planned) ph=r.planned;
+          h+='<input style="'+inStyle+'" data-i="'+i+'" data-r="'+j+'" data-f="'+x[0]+'" placeholder="'+esc(ph)+'" inputmode="'+(x[0]==='time'?'text':'decimal')+'">';
+        });
+      });
+      h+='</div>';
+    });
+    const isTest=CUR.items.some(it=>it.cat==='test'&&/5 km/.test(it.dose));
+    if(isTest) h+='<label style="display:flex;gap:.4rem;align-items:center;font-family:monospace;font-size:11px;margin-top:.5rem"><input type="checkbox" id="pv-as-test" checked style="width:auto"> Enregistrer aussi comme test 5 km (recalcule les allures du plan)</label>';
+    h+='<div class="field" style="margin-top:.5rem"><label>Commentaire</label><input id="pv-comment" placeholder="sensations, adaptation…"></div>';
+    h+='<button class="btn" id="pv-save">💾 Enregistrer cette séance du plan</button><div id="pv-feedback" style="font-family:monospace;font-size:11px;margin-top:.3rem"></div></div>';
+    f.innerHTML=h;
+    $('pv-save').addEventListener('click',save);
+    f.scrollIntoView({behavior:'smooth',block:'start'});
+  }
+
+  function collect(){
+    const val=(i,j,k)=>{const el=document.querySelector('#pv-form input[data-i="'+i+'"][data-r="'+j+'"][data-f="'+k+'"]');return el?el.value.trim():'';};
+    return CUR.items.map((it,i)=>{
+      const sets=it.rows.map((r,j)=>{
+        const o={tour:r.tour,planned:r.planned};
+        (FIELDS[it.cat]||FIELDS.time).forEach(([k])=>{const v=val(i,j,k);if(v==='')return;
+          if(k==='time'){o.time_s=toSec(v);}else if(k==='km'){o.dist_m=Math.round((num(v)||0)*1000);}else if(k==='dist'){o.dist_m=num(v);}else if(k==='min'){o.time_s=Math.round((num(v)||0)*60);}else{o[k]=num(v);}});
+        if(it.cat==='rep_time'&&r.planned&&o.time_s){o.dist_m=it.unit==='km'?r.planned*1000:r.planned;}
+        if(it.cat==='rep_dist'&&r.planned&&o.dist_m){o.time_s=it.unit==='min'?r.planned*60:r.planned;}
+        if(o.dist_m&&o.time_s){o.pace_s_km=Math.round(o.time_s/o.dist_m*1000);}
+        return o;
+      }).filter(o=>Object.keys(o).some(k=>!['tour','planned'].includes(k)));
+      return {label:it.label,name:it.name,key:CUR.kind==='MUSC'?exoKey(it.name):slug(it.name),cat:it.cat,planned:it.dose,rest:it.rest,unit:it.unit,sets};
+    });
+  }
+
+  function mapType(s){
+    const t=s.title;
+    if(s.kind==='MUSC') return /Force [AB]|jambes/i.test(t)?'str_bas':/Force [CD]|haut|tirage|poussée/i.test(t)?'str_haut':'str_full';
+    if(s.kind==='RUN') return /Seuil|Test/i.test(t)?'tempo':/Puissance aérobie|Vitesse|VMA/i.test(t)?'vma':/Sortie longue/i.test(t)?'long':'z2';
+    if(s.kind==='ERGO') return 'ergo';
+    if(s.kind==='VÉLO') return 'bike';
+    if(s.kind==='MOB') return 'mob';
+    if(s.kind==='SPÉ') return /Compromised/i.test(t)?'compromised':/Simulation/i.test(t)?'simulation':'stations';
+    return 'z2';
+  }
+
+  async function save(){
+    const fb=$('pv-feedback'); const statut=$('pv-statut').value;
+    const rpe=num($('pv-rpe').value);
+    if(statut!=='sautee'&&(rpe==null||rpe<1||rpe>10)){fb.innerHTML='<span style="color:var(--am)">Indique le RPE de la séance (1 à 10).</span>';return;}
+    const blocks=statut==='sautee'?[]:collect();
+    const entry={id:Date.now(),date:CUR.date,type:mapType(CUR),duree:statut==='sautee'?0:(num($('pv-duree').value)||null),rpe:statut==='sautee'?null:rpe,
+      qualite:'',comment:$('pv-comment').value.trim(),fc_avg:num($('pv-fc').value),
+      plan:'varsovie',seance_id:CUR.id,semaine:CUR.week,kind:CUR.kind,slot:CUR.slot,titre:CUR.title,planned_min:CUR.minutes,statut,blocks};
+    // Champs compatibles avec le Bilan et l'historique existants
+    const runSets=[];blocks.forEach(b=>{if(['continuous','rep_time','rep_dist','test'].includes(b.cat))b.sets.forEach(x=>runSets.push({...x,cat:b.cat}));});
+    if(runSets.length&&['RUN','ERGO'].includes(CUR.kind)){
+      const dm=runSets.reduce((a,x)=>a+(x.dist_m||0),0), ts=runSets.reduce((a,x)=>a+((x.dist_m&&x.time_s)?x.time_s:0),0);
+      if(dm) entry.dist=Math.round(dm/10)/100;
+      if(dm&&ts&&CUR.kind==='RUN') entry.allure=fmt(ts/dm*1000);
+      const reps=runSets.filter(x=>x.cat==='rep_time'||x.cat==='rep_dist');
+      if(reps.length){entry.rep_n=reps.length;const rt=reps.filter(x=>x.time_s);if(rt.length)entry.rep_min=Math.round(rt.reduce((a,x)=>a+x.time_s,0)/rt.length/6)/10;
+        const rp=reps.filter(x=>x.pace_s_km);if(rp.length)entry.rep_allure=fmt(rp.reduce((a,x)=>a+x.pace_s_km,0)/rp.length/(CUR.kind==='ERGO'?2:1));}
+    }
+    if(CUR.kind==='MUSC'){
+      const by={};
+      blocks.filter(b=>b.cat==='force').forEach(b=>{const k=b.key;by[k]=by[k]||{key:k,label:baseName(b.name),series:[]};
+        b.sets.forEach(x=>{if(x.kg&&x.reps)by[k].series.push({kg:x.kg,reps:x.reps,rm:Math.round(x.kg*(1+x.reps/30)*4)/4});});});
+      entry.exercises=Object.values(by).filter(e=>e.series.length);
+    }
+    entry.local_id=String(entry.id);
+    entry.data=JSON.parse(JSON.stringify(entry));
+    fb.textContent='Enregistrement…';
+    const db=loadDB(); db.trainings=db.trainings||[]; db.charges=db.charges||[]; db.tests=db.tests||[];
+    // Remplacer un enregistrement précédent de la même séance
+    const olds=db.trainings.filter(t=>t.seance_id===CUR.id);
+    for(const o of olds){
+      try{await sbDel('trainings',o);}catch(e){}
+      const ch=db.charges.filter(c=>c.training_id===o.id); for(const c of ch){try{await sbDel('charges',c);}catch(e){}}
+      db.charges=db.charges.filter(c=>c.training_id!==o.id);
+    }
+    db.trainings=db.trainings.filter(t=>t.seance_id!==CUR.id);
+    const saved=await sbSave('trainings',entry); if(saved&&saved.id) entry.supabase_id=saved.id;
+    db.trainings.push(entry);
+    (entry.exercises||[]).forEach(exo=>exo.series.forEach(s=>{
+      const cid=Date.now()+Math.random();
+      const ch={id:cid,local_id:String(cid),date:entry.date,exo:exo.key,kg:s.kg,reps:s.reps,sets:1,rpe:entry.rpe||7,rm_estimated:s.rm,auto:true,training_id:entry.id};
+      db.charges.push(ch); sbSave('charges',ch).then(sv=>{if(sv&&sv.id){ch.supabase_id=sv.id;saveDB(db);}});
+    }));
+    const tb=blocks.find(b=>b.cat==='test'); const asTest=$('pv-as-test');
+    if(tb&&asTest&&asTest.checked&&tb.sets[0]&&tb.sets[0].time_s){
+      const tid=Date.now()+1;
+      const tt={id:tid,local_id:String(tid),date:entry.date,type:'5km',result:fmt(tb.sets[0].time_s),cible:'',comment:'Séance du plan '+CUR.id,seance_id:CUR.id};
+      if(!db.tests.some(x=>x.type==='5km'&&x.date===tt.date&&x.result===tt.result)){
+        const st=await sbSave('tests',tt); if(st&&st.id) tt.supabase_id=st.id; db.tests.push(tt);
+      }
+    }
+    saveDB(db);
+    if(typeof showSupabaseSaveStatus==='function') showSupabaseSaveStatus(!!saved,'trainings');
+    fb.innerHTML=saved?'<span style="color:var(--ok)">✅ Séance enregistrée et synchronisée.</span>':'<span style="color:var(--am)">Enregistrée sur cet appareil ; synchronisation Supabase à refaire.</span>';
+    renderList();
+  }
+
+  function init(){
+    const card=$('pv-card'); if(!card) return;
+    $('pv-date').value=todayISO();
+    $('pv-date').addEventListener('change',renderList);
+    loadPlan().then(()=>{
+      renderList();
+      const q=new URLSearchParams(location.search).get('seance');
+      if(q){ if(typeof showTab==='function') showTab('log'); if(typeof showLogType==='function') showLogType('training'); openSession(q); }
+    }).catch(e=>{$('pv-list').innerHTML='<div class="etag etag-warn">Plan Varsovie indisponible ('+esc(e.message)+').</div>';});
+  }
+
+  // Détail d'une séance du plan dans l'historique
+  window.pvRenderBlocks=function(item){
+    const lab={time_s:'temps',dist_m:'distance',pace_s_km:'allure',kg:'kg',reps:'reps',rpe:'RPE',poses:'poses',pauses:'pauses',sec:'s'};
+    const show=(k,v)=>k==='time_s'?fmt(v):k==='pace_s_km'?fmt(item.kind==='ERGO'?v/2:v)+(item.kind==='ERGO'?'/500':'/km'):k==='dist_m'?(v>=1000?(v/1000).toFixed(2)+' km':v+' m'):v;
+    return '<div style="margin-top:.75rem"><div style="font-size:12px;font-weight:800;margin-bottom:.35rem">Détail par exercice</div>'+
+      (item.blocks||[]).map(b=>'<div style="margin:.35rem 0;font-size:11.5px"><b>'+esc(b.label)+'</b> <span style="color:var(--tx3)">· prévu '+esc(b.planned)+'</span><div style="font-family:monospace;font-size:11px;color:var(--tx2)">'+
+        ((b.sets||[]).map((x,i)=>(x.tour?'T'+x.tour:'#'+(i+1))+' : '+Object.keys(lab).filter(k=>x[k]!=null).map(k=>show(k,x[k])+(k==='kg'||k==='time_s'||k==='dist_m'||k==='pace_s_km'?'':' '+lab[k])).join(' · ')).join('<br>')||'—')+'</div></div>').join('')+'</div>';
+  };
+  window.pvOpenSession=openSession;
+  window.addEventListener('load',()=>setTimeout(()=>{try{renderList();}catch(e){}},4000));
+  if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',init); else init();
+})();
+
 </script>
 </body>
 </html>
