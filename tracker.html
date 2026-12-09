@@ -1992,8 +1992,8 @@ function openHistoryDetail(idOrIndex, cat) {
     const typeLabels = {vma:'VMA',tempo:'Tempo',z2:'Zone 2',long:'Longue',bike:'Vélo',ergo:'Ergo',compromised:'Compromised',simulation:'Simulation',stations:'Stations',str_bas:'H-B Bas',str_haut:'H-B Haut',str_full:'Full body',mob:'Mobilité'};
     title = `${item.titre || typeLabels[item.type] || item.type || 'Séance'} — ${fmtDate(item.date)}`;
     body += detailField('Date', item.date);
-    if (item.seance_id) { body += detailField('Séance du plan', 'S'+item.semaine+' · '+item.seance_id); body += detailField('Statut', {faite:'Faite comme prévu',modifiee:'Modifiée',sautee:'Sautée'}[item.statut]||item.statut); body += detailField('Durée prévue', item.planned_min ? item.planned_min + ' min' : ''); }
-    body += detailField('Durée', item.duree ? item.duree + ' min' : '');
+    if (item.seance_id) { body += detailField('Séance du plan', 'S'+item.semaine+' · '+item.seance_id); body += detailField('Statut', {faite:'Faite comme prévu',modifiee:'Modifiée',sautee:'Sautée'}[item.statut]||item.statut); }
+    body += detailField('Durée', item.duree_s ? secToTime(Math.round(item.duree_s)) : (item.duree ? secToTime(Math.round(item.duree*60)) : ''));
     body += detailField('RPE', item.rpe);
     body += detailField('Qualité', item.qualite);
     body += detailField('Distance', item.dist ? item.dist + ' km' : '');
@@ -2097,7 +2097,7 @@ function renderHistory(filter) {
         simulation:'Simulation',stations:'Stations',str_bas:'H-B Bas',str_haut:'H-B Haut',str_full:'Full body',mob:'Mobilité'};
       title = item.titre || typeLabels[item.type] || item.type || 'Séance';
       if (item.statut === 'sautee') title += ' — sautée';
-      if (item.duree) title += ` — ${item.duree} min`;
+      if (item.duree_s) title += ` — ${secToTime(Math.round(item.duree_s))}`; else if (item.duree) title += ` — ${secToTime(Math.round(item.duree*60))}`;
       meta = fmtDate(item.date);
       if (item.rpe) {
         const cible = RPE_CIBLES[item.type];
@@ -2858,18 +2858,30 @@ window.addEventListener('load',()=>syncAll().then(()=>renderDashboard()));
 
   const FIELDS={
     force:[['kg','kg'],['reps','reps'],['rpe','RPE']],
-    force_time:[['kg','kg (opt.)'],['time','durée mm:ss']],
-    rep_time:[['time','temps mm:ss']],
-    rep_dist:[['time','temps mm:ss'],['dist','distance m']],
-    continuous:[['km','km'],['dur','durée h:mm:ss']],
-    test:[['time','chrono mm:ss']],
-    sled:[['time','temps mm:ss'],['kg','charge kg']],
-    farmer:[['time','temps mm:ss'],['poses','poses']],
-    wb:[['time','temps mm:ss'],['reps','reps valides'],['pauses','pauses']],
-    time:[['time','temps mm:ss']]
+    force_time:[['kg','kg (opt.)'],['time','temps']],
+    rep_time:[['time','temps']],
+    rep_dist:[['time','temps'],['dist','distance m']],
+    continuous:[['km','km'],['time','temps']],
+    test:[['time','chrono']],
+    sled:[['time','temps'],['kg','charge kg']],
+    farmer:[['time','temps'],['poses','poses']],
+    wb:[['time','temps'],['reps','reps valides'],['pauses','pauses']],
+    time:[['time','temps']]
   };
   const inStyle='width:100%;background:var(--bg3);border:1px solid var(--bo2);border-radius:6px;padding:.35rem .4rem;color:var(--tx);font-family:monospace;font-size:12px;outline:none';
 
+  const smallIn='width:100%;background:var(--bg3);border:1px solid var(--bo2);border-radius:6px;padding:.35rem .3rem;color:var(--tx);font-family:monospace;font-size:12px;outline:none;text-align:center';
+  function timeCell(attrs){
+    return '<div><div style="display:flex;gap:.15rem"><input style="'+smallIn+'" '+attrs+' data-part="m" placeholder="min" inputmode="numeric"><input style="'+smallIn+'" '+attrs+' data-part="s" placeholder="s" inputmode="numeric"></div>'+
+      '<div class="pv-chrono" '+attrs+' style="font-family:monospace;font-size:10px;color:var(--ok);text-align:center;min-height:12px"></div></div>';
+  }
+  function readTime(scope,attrs){
+    const m=scope.querySelector('input'+attrs+'[data-part="m"]'), x=scope.querySelector('input'+attrs+'[data-part="s"]');
+    if(!m||!x) return null; const mv=m.value.trim(), sv=x.value.trim(); if(mv===''&&sv==='') return null;
+    const mi=mv===''?0:Number(mv.replace(',','.')), se=sv===''?0:Number(sv.replace(',','.'));
+    if(!isFinite(mi)||!isFinite(se)||mi<0||se<0||se>=60) return NaN;
+    return Math.round(mi*60+se);
+  }
   function loggedFor(id){const db=loadDB();return (db.trainings||[]).filter(t=>t.seance_id===id);}
 
   function renderList(){
@@ -2892,12 +2904,12 @@ window.addEventListener('load',()=>syncAll().then(()=>renderDashboard()));
     $('pv-date').value=CUR.date; renderList();
     const prev=loggedFor(id)[0];
     let h='<div style="border-top:1px solid var(--bo2);margin-top:.6rem;padding-top:.6rem">';
-    h+='<div style="font-family:monospace;font-size:10px;color:var(--tx3)">S'+esc(CUR.week)+' · '+esc(CUR.date)+' · '+esc((CUR.slot||'').toUpperCase())+' · '+esc(CUR.kind)+' · prévu '+CUR.minutes+' min</div>';
+    h+='<div style="font-family:monospace;font-size:10px;color:var(--tx3)">S'+esc(CUR.week)+' · '+esc(CUR.date)+' · '+esc((CUR.slot||'').toUpperCase())+' · '+esc(CUR.kind)+'</div>';
     h+='<div style="font-weight:700;margin:.2rem 0 .5rem">'+esc(CUR.title)+'</div>';
     if(prev) h+='<div class="etag etag-warn" style="display:inline-block;margin-bottom:.4rem">Déjà enregistrée : un nouvel enregistrement remplacera l’ancien.</div>';
     h+='<div style="display:grid;grid-template-columns:1fr 1fr;gap:.4rem">';
     h+='<div class="field"><label>Statut</label><select id="pv-statut"><option value="faite">Faite comme prévu</option><option value="modifiee">Modifiée</option><option value="sautee">Sautée</option></select></div>';
-    h+='<div class="field"><label>Durée réalisée (h:mm:ss)</label><input id="pv-duree" data-ctx="long" value="'+fmt(CUR.minutes*60)+'"></div>';
+    h+='<div class="field"><label>Durée de la séance</label>'+timeCell('data-f="duree"')+'</div>';
     h+='<div class="field"><label>RPE séance (1–10)</label><input id="pv-rpe" inputmode="decimal" placeholder="7"></div>';
     h+='<div class="field"><label>FC moyenne (option)</label><input id="pv-fc" inputmode="numeric" placeholder="—"></div>';
     h+='</div>';
@@ -2911,14 +2923,12 @@ window.addEventListener('load',()=>syncAll().then(()=>renderDashboard()));
         const lab=r.tour?('T'+r.tour+(per>1?'.'+((j%per)+1):'')):(it.rows.length>1?'#'+(j+1):'—');
         h+='<span style="font-family:monospace;font-size:10px;color:var(--tx3)">'+esc(lab||'—')+'</span>';
         fl.forEach(x=>{
+          const at='data-i="'+i+'" data-r="'+j+'" data-f="'+x[0]+'"';
+          if(x[0]==='time'){h+=timeCell(at);return;}
           let ph='';
           if(it.cat==='force'&&x[0]==='reps'&&r.planned) ph=r.planned;
-          if(it.cat==='rep_time'&&x[0]==='time') ph=r.planned?('temps des '+r.planned+' '+it.unit):'m:ss';
-          if(it.cat==='rep_dist'&&x[0]==='time'&&r.planned) ph=fmt(it.unit==='min'?r.planned*60:r.planned);
           if(it.cat==='rep_dist'&&x[0]==='dist') ph='m';
-          if(it.cat==='continuous'&&x[0]==='dur') ph=(it.unit==='min'&&r.planned)?fmt(r.planned*60):'h:mm:ss';
-          if(x[0]==='time'&&!ph) ph='m:ss';
-          h+='<input style="'+inStyle+'" data-i="'+i+'" data-r="'+j+'" data-f="'+x[0]+'" data-ctx="'+(x[0]==='dur'?'long':'short')+'" placeholder="'+esc(ph)+'" inputmode="'+((x[0]==='time'||x[0]==='dur')?'text':'decimal')+'">';
+          h+='<input style="'+inStyle+'" '+at+' placeholder="'+esc(ph)+'" inputmode="decimal">';
         });
       });
       h+='</div>';
@@ -2929,19 +2939,24 @@ window.addEventListener('load',()=>syncAll().then(()=>renderDashboard()));
     h+='<button class="btn" id="pv-save">💾 Enregistrer cette séance du plan</button><div id="pv-feedback" style="font-family:monospace;font-size:11px;margin-top:.3rem"></div></div>';
     f.innerHTML=h;
     $('pv-save').addEventListener('click',save);
-    f.querySelectorAll('input[data-f="time"],input[data-f="dur"],#pv-duree').forEach(inp=>inp.addEventListener('blur',()=>{
-      const sec=toSec(inp.value,inp.dataset.ctx||'short'); if(inp.value.trim()&&sec!=null) inp.value=fmt(sec);
-      inp.style.borderColor=(inp.value.trim()&&sec==null)?'var(--am)':'';}));
+    f.querySelectorAll('input[data-part]').forEach(inp=>inp.addEventListener('input',()=>{
+      const box=inp.parentNode.parentNode; const sec=readTime(box,'');
+      const out=box.querySelector('.pv-chrono');
+      out.textContent=sec==null?'':(isNaN(sec)?'secondes 0–59':fmt(sec)); out.style.color=(sec!=null&&isNaN(sec))?'var(--am)':'var(--ok)';
+    }));
     f.scrollIntoView({behavior:'smooth',block:'start'});
   }
 
   function collect(){
-    const val=(i,j,k)=>{const el=document.querySelector('#pv-form input[data-i="'+i+'"][data-r="'+j+'"][data-f="'+k+'"]');return el?el.value.trim():'';};
+    const form=$('pv-form');
+    const val=(i,j,k)=>{const el=form.querySelector('input[data-i="'+i+'"][data-r="'+j+'"][data-f="'+k+'"]:not([data-part])');return el?el.value.trim():'';};
     return CUR.items.map((it,i)=>{
       const sets=it.rows.map((r,j)=>{
         const o={tour:r.tour,planned:r.planned};
-        (FIELDS[it.cat]||FIELDS.time).forEach(([k])=>{const v=val(i,j,k);if(v==='')return;
-          if(k==='time'){o.time_s=toSec(v,'short');}else if(k==='dur'){o.time_s=toSec(v,'long');}else if(k==='km'){o.dist_m=Math.round((num(v)||0)*1000);}else if(k==='dist'){o.dist_m=num(v);}else{o[k]=num(v);}});
+        (FIELDS[it.cat]||FIELDS.time).forEach(([k])=>{
+          if(k==='time'){const t=readTime(form,'[data-i="'+i+'"][data-r="'+j+'"][data-f="time"]');if(t!=null&&!isNaN(t))o.time_s=t;if(isNaN(t))o._bad=true;return;}
+          const v=val(i,j,k);if(v==='')return;
+          if(k==='km'){o.dist_m=Math.round((num(v)||0)*1000);}else if(k==='dist'){o.dist_m=num(v);}else{o[k]=num(v);}});
         if(it.cat==='rep_time'&&r.planned&&o.time_s){o.dist_m=it.unit==='km'?r.planned*1000:r.planned;}
         if(it.cat==='rep_dist'&&r.planned&&o.dist_m&&!o.time_s){o.time_s=it.unit==='min'?r.planned*60:r.planned;}
         if(o.dist_m&&o.time_s){o.pace_s_km=Math.round(o.time_s/o.dist_m*1000);}
@@ -2966,10 +2981,12 @@ window.addEventListener('load',()=>syncAll().then(()=>renderDashboard()));
     const fb=$('pv-feedback'); const statut=$('pv-statut').value;
     const rpe=num($('pv-rpe').value);
     if(statut!=='sautee'&&(rpe==null||rpe<1||rpe>10)){fb.innerHTML='<span style="color:var(--am)">Indique le RPE de la séance (1 à 10).</span>';return;}
+    if([...$('pv-form').querySelectorAll('.pv-chrono')].some(e=>e.textContent==='secondes 0–59')){fb.innerHTML='<span style="color:var(--am)">Secondes à corriger (0 à 59).</span>';return;}
+    const dureeS=readTime($('pv-form'),'[data-f="duree"]');
     const blocks=statut==='sautee'?[]:collect();
-    const entry={id:Date.now(),date:CUR.date,type:mapType(CUR),duree:statut==='sautee'?0:(toSec($('pv-duree').value,'long')!=null?Math.round(toSec($('pv-duree').value,'long')/6)/10:null),duree_s:statut==='sautee'?0:toSec($('pv-duree').value,'long'),rpe:statut==='sautee'?null:rpe,
+    const entry={id:Date.now(),date:CUR.date,type:mapType(CUR),duree:statut==='sautee'?0:(dureeS?Math.round(dureeS/60*100)/100:null),duree_s:statut==='sautee'?0:(dureeS||null),rpe:statut==='sautee'?null:rpe,
       qualite:'',comment:$('pv-comment').value.trim(),fc_avg:num($('pv-fc').value),
-      plan:'varsovie',seance_id:CUR.id,semaine:CUR.week,kind:CUR.kind,slot:CUR.slot,titre:CUR.title,planned_min:CUR.minutes,statut,blocks};
+      plan:'varsovie',seance_id:CUR.id,semaine:CUR.week,kind:CUR.kind,slot:CUR.slot,titre:CUR.title,statut,blocks};
     // Champs compatibles avec le Bilan et l'historique existants
     const runSets=[];blocks.forEach(b=>{if(['continuous','rep_time','rep_dist','test'].includes(b.cat))b.sets.forEach(x=>runSets.push({...x,cat:b.cat}));});
     if(runSets.length&&['RUN','ERGO'].includes(CUR.kind)){
@@ -3042,7 +3059,6 @@ window.addEventListener('load',()=>syncAll().then(()=>renderDashboard()));
   window.addEventListener('load',()=>setTimeout(()=>{try{renderList();}catch(e){}},4000));
   if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',init); else init();
 })();
-
 </script>
 </body>
 </html>
