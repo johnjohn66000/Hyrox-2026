@@ -2809,10 +2809,10 @@ window.addEventListener('load',()=>syncAll().then(()=>renderDashboard()));
     const parts=String(d).split('+').map(x=>x.trim()).filter(Boolean);
     const reps=[];let unit='';
     for(const p of parts){
-      let m=p.match(/^(\d+)\s*×\s*([\d\s ,.]+?)\s*(min|s|km|m|reps)?(\s|$|\/|·)/);
-      if(m){const n=+m[1],v=parseFloat(m[2].replace(/[\s ]/g,'').replace(',','.'));unit=m[3]||unit||'reps';for(let i=0;i<n;i++)reps.push(v);continue;}
-      m=p.match(/^([\d\s ,.]+?)\s*(min|s|km|m|reps)(\s|$|·|\/)/);
-      if(m){reps.push(parseFloat(m[1].replace(/[\s ]/g,'').replace(',','.')));unit=m[2];continue;}
+      let m=p.match(/^(\d+)\s*×\s*(\d{1,3}(?:[\s\u00a0\u202f]\d{3})+|\d+(?:[.,]\d+)?)\s*(min|s|km|m|reps)?(\s|$|\/|·)/);
+      if(m){const n=+m[1],v=parseFloat(m[2].replace(/[\s\u00a0\u202f]/g,'').replace(',','.'));unit=m[3]||unit||'reps';for(let i=0;i<n;i++)reps.push(v);continue;}
+      m=p.match(/^(\d{1,3}(?:[\s\u00a0\u202f]\d{3})+|\d+(?:[.,]\d+)?)\s*(min|s|km|m|reps)(\s|$|·|\/)/);
+      if(m){reps.push(parseFloat(m[1].replace(/[\s\u00a0\u202f]/g,'').replace(',','.')));unit=m[2];continue;}
       if(!reps.length) reps.push(null);
     }
     return {reps:reps.length?reps:[null],unit};
@@ -2871,9 +2871,24 @@ window.addEventListener('load',()=>syncAll().then(()=>renderDashboard()));
   const inStyle='width:100%;background:var(--bg3);border:1px solid var(--bo2);border-radius:6px;padding:.35rem .4rem;color:var(--tx);font-family:monospace;font-size:12px;outline:none';
 
   const smallIn='width:100%;background:var(--bg3);border:1px solid var(--bo2);border-radius:6px;padding:.35rem .3rem;color:var(--tx);font-family:monospace;font-size:12px;outline:none;text-align:center';
-  function timeCell(attrs){
-    return '<div><div style="display:flex;gap:.15rem"><input style="'+smallIn+'" '+attrs+' data-part="m" placeholder="min" inputmode="numeric"><input style="'+smallIn+'" '+attrs+' data-part="s" placeholder="s" inputmode="numeric"></div>'+
-      '<div class="pv-chrono" '+attrs+' style="font-family:monospace;font-size:10px;color:var(--ok);text-align:center;min-height:12px"></div></div>';
+  function timeCell(attrs,pre){
+    const hasPre=pre!=null&&isFinite(pre)&&pre>0, mv=hasPre?' value="'+Math.floor(pre/60)+'"':'', sv=hasPre?' value="'+String(Math.round(pre%60)).padStart(2,'0')+'"':'';
+    return '<div><div style="display:flex;gap:.15rem"><input style="'+smallIn+'" '+attrs+' data-part="m" placeholder="min" inputmode="numeric"'+mv+'><input style="'+smallIn+'" '+attrs+' data-part="s" placeholder="s" inputmode="numeric"'+sv+'></div>'+
+      '<div class="pv-chrono" '+attrs+' style="font-family:monospace;font-size:10px;color:var(--ok);text-align:center;min-height:12px">'+(hasPre?fmt(pre):'')+'</div></div>';
+  }
+  // Course et ergo : on saisit l'allure moyenne ; la durée (ou la distance) prévue est préremplie
+  function fieldsFor(it){
+    const k=CUR&&CUR.kind, ergo=k==='ERGO', run=k==='RUN'||ergo, pl=ergo?'allure /500 m':'allure /km';
+    if(run&&it.cat==='rep_dist') return [['time','temps'],['pace',pl]];
+    if(run&&it.cat==='rep_time') return [['pace',pl]];
+    if(run&&it.cat==='continuous') return it.unit==='km'?[['km','km'],['pace',pl]]:[['time','temps'],['pace',pl]];
+    return FIELDS[it.cat]||FIELDS.time;
+  }
+  function plannedSec(it,r){
+    if(!r.planned) return null;
+    if(it.unit==='min') return r.planned*60;
+    if(it.unit==='s') return r.planned;
+    return null;
   }
   function readTime(scope,attrs){
     const m=scope.querySelector('input'+attrs+'[data-part="m"]'), x=scope.querySelector('input'+attrs+'[data-part="s"]');
@@ -2914,7 +2929,7 @@ window.addEventListener('load',()=>syncAll().then(()=>renderDashboard()));
     h+='<div class="field"><label>FC moyenne (option)</label><input id="pv-fc" inputmode="numeric" placeholder="—"></div>';
     h+='</div>';
     CUR.items.forEach((it,i)=>{
-      const fl=FIELDS[it.cat]||FIELDS.time;
+      const fl=fieldsFor(it);
       h+='<div style="margin:.6rem 0 .2rem;font-family:monospace;font-size:12px"><b>'+esc(it.label)+'</b> <span style="color:var(--tx3)">· prévu '+esc(it.dose)+(it.rest?' · récup '+esc(it.rest):'')+'</span></div>';
       h+='<div style="display:grid;grid-template-columns:2.2rem repeat('+fl.length+',1fr);gap:.25rem;align-items:center">';
       h+='<span></span>'+fl.map(x=>'<span style="font-family:monospace;font-size:9px;color:var(--tx4);text-transform:uppercase">'+esc(x[1])+'</span>').join('');
@@ -2924,8 +2939,10 @@ window.addEventListener('load',()=>syncAll().then(()=>renderDashboard()));
         h+='<span style="font-family:monospace;font-size:10px;color:var(--tx3)">'+esc(lab||'—')+'</span>';
         fl.forEach(x=>{
           const at='data-i="'+i+'" data-r="'+j+'" data-f="'+x[0]+'"';
-          if(x[0]==='time'){h+=timeCell(at);return;}
+          if(x[0]==='time'){h+=timeCell(at,['rep_dist','continuous','force_time'].includes(it.cat)?plannedSec(it,r):null);return;}
+          if(x[0]==='pace'){h+=timeCell(at);return;}
           let ph='';
+          if(x[0]==='km'&&it.unit==='km'&&r.planned){h+='<input style="'+inStyle+'" '+at+' value="'+esc(r.planned)+'" inputmode="decimal">';return;}
           if(it.cat==='force'&&x[0]==='reps'&&r.planned) ph=r.planned;
           if(it.cat==='rep_dist'&&x[0]==='dist') ph='m';
           h+='<input style="'+inStyle+'" '+at+' placeholder="'+esc(ph)+'" inputmode="decimal">';
@@ -2953,13 +2970,16 @@ window.addEventListener('load',()=>syncAll().then(()=>renderDashboard()));
     return CUR.items.map((it,i)=>{
       const sets=it.rows.map((r,j)=>{
         const o={tour:r.tour,planned:r.planned};
-        (FIELDS[it.cat]||FIELDS.time).forEach(([k])=>{
-          if(k==='time'){const t=readTime(form,'[data-i="'+i+'"][data-r="'+j+'"][data-f="time"]');if(t!=null&&!isNaN(t))o.time_s=t;if(isNaN(t))o._bad=true;return;}
+        fieldsFor(it).forEach(([k])=>{
+          if(k==='time'||k==='pace'){const t=readTime(form,'[data-i="'+i+'"][data-r="'+j+'"][data-f="'+k+'"]');if(t!=null&&!isNaN(t)&&t>0){if(k==='time')o.time_s=t;else o.pace_s_km=CUR.kind==='ERGO'?t*2:t;}if(isNaN(t))o._bad=true;return;}
           const v=val(i,j,k);if(v==='')return;
           if(k==='km'){o.dist_m=Math.round((num(v)||0)*1000);}else if(k==='dist'){o.dist_m=num(v);}else{o[k]=num(v);}});
-        if(it.cat==='rep_time'&&r.planned&&o.time_s){o.dist_m=it.unit==='km'?r.planned*1000:r.planned;}
-        if(it.cat==='rep_dist'&&r.planned&&o.dist_m&&!o.time_s){o.time_s=it.unit==='min'?r.planned*60:r.planned;}
-        if(o.dist_m&&o.time_s){o.pace_s_km=Math.round(o.time_s/o.dist_m*1000);}
+        if(it.cat==='rep_time'&&r.planned&&(o.time_s||o.pace_s_km)){o.dist_m=it.unit==='km'?r.planned*1000:r.planned;}
+        if(it.cat==='rep_dist'&&r.planned&&(o.dist_m||o.pace_s_km)&&!o.time_s){o.time_s=plannedSec(it,r);}
+        if(o.pace_s_km&&o.time_s&&!o.dist_m){o.dist_m=Math.round(o.time_s/o.pace_s_km*1000);}
+        if(o.pace_s_km&&o.dist_m&&!o.time_s){o.time_s=Math.round(o.pace_s_km*o.dist_m/1000);}
+        if(o.dist_m&&o.time_s&&!o.pace_s_km){o.pace_s_km=Math.round(o.time_s/o.dist_m*1000);}
+        if(!o.pace_s_km&&!o.dist_m&&['rep_dist','continuous'].includes(it.cat)&&['RUN','ERGO'].includes(CUR.kind)&&o.time_s===plannedSec(it,r)){delete o.time_s;}
         return o;
       }).filter(o=>Object.keys(o).some(k=>!['tour','planned'].includes(k)));
       return {label:it.label,name:it.name,key:CUR.kind==='MUSC'?exoKey(it.name):slug(it.name),cat:it.cat,planned:it.dose,rest:it.rest,unit:it.unit,sets};
