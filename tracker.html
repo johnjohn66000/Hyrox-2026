@@ -2781,6 +2781,75 @@ window.addEventListener('load',()=>syncAll().then(()=>renderDashboard()));
   const fmt=s=>{if(s==null||!isFinite(s))return '';s=Math.round(s);const h=Math.floor(s/3600),m=Math.floor((s%3600)/60),x=s%60;return h?h+':'+String(m).padStart(2,'0')+':'+String(x).padStart(2,'0'):m+':'+String(x).padStart(2,'0');};
   const num=v=>{v=String(v==null?'':v).replace(',','.').trim();return v===''||isNaN(+v)?null:+v;};
 
+  // ── Analyse course : équations de Daniels & Gilbert (1979) + facteur d'efficacité vitesse/FC ──
+  const dVO2=v=>-4.60+0.182258*v+0.000104*v*v;
+  const dPct=t=>0.8+0.1894393*Math.exp(-0.012778*t)+0.2989558*Math.exp(-0.1932605*t);
+  const vdotFrom=(m,sec)=>dVO2(m/(sec/60))/dPct(sec/60);
+  const paceAt=(V,f)=>{const a=0.000104,b=0.182258,c=-4.60-V*f;return 60000/((-b+Math.sqrt(b*b-4*a*c))/(2*a));};
+  const ZONES=[[0,0.65,'récupération'],[0.65,0.75,'endurance (E)'],[0.75,0.83,'allure marathon (M)'],[0.83,0.885,'seuil (T)'],[0.885,0.95,'entre seuil et intervalles'],[0.95,1.005,'intervalles (I)'],[1.005,9,'répétitions (R)']];
+  const TARGET={threshold:[0.83,0.88,'seuil (T)'],vo2:[0.95,1.0,'intervalles (I)'],easy:[0.65,0.75,'endurance (E)']};
+  const vd1=V=>String(Math.round(V*10)/10).replace('.',',');
+  function refVdot(date){
+    const db=loadDB(); const ts=(db.tests||[]).filter(t=>String(t.type||'').replace(/\s/g,'').toLowerCase()==='5km'&&toSec(t.result)>=840)
+      .map(t=>({date:String(t.date||'').slice(0,10),sec:toSec(t.result)})).sort((a,b)=>a.date<b.date?1:-1);
+    const t=ts.find(x=>!date||x.date<=date)||ts[0]; return t?{vdot:vdotFrom(5000,t.sec),date:t.date,sec:t.sec}:null;
+  }
+  function analyse(entry,runKind){
+    if(entry.kind!=='RUN'||entry.statut==='sautee') return null;
+    const ref=refVdot(entry.date); if(!ref) return null;
+    const out={vdot_ref:Math.round(ref.vdot*10)/10,ref_date:ref.date,run_kind:runKind,blocks:[]};
+    (entry.blocks||[]).forEach(b=>{
+      if(!['rep_dist','rep_time','continuous','test'].includes(b.cat)) return;
+      const ok=(b.sets||[]).filter(x=>x.time_s&&x.dist_m); if(!ok.length) return;
+      const T=ok.reduce((a,x)=>a+x.time_s,0), D=ok.reduce((a,x)=>a+x.dist_m,0), v=D/(T/60);
+      const pct=dVO2(v)/ref.vdot, zone=(ZONES.find(z=>pct>=z[0]&&pct<z[1])||ZONES[0])[2];
+      const r={label:b.label,pace_s_km:Math.round(T/D*1000),pct:Math.round(pct*1000)/10,zone};
+      const tg=b.cat==='test'?null:TARGET[runKind];
+      if(tg){r.cible=tg[2];r.cible_allure=[Math.round(paceAt(ref.vdot,tg[1])),Math.round(paceAt(ref.vdot,tg[0]))];
+        // tolérance de 3 s/km autour de la zone ; en endurance, plus lent n'est jamais un défaut
+        r.verdict=r.pace_s_km<r.cible_allure[0]-3?'trop vite':(runKind!=='easy'&&r.pace_s_km>r.cible_allure[1]+3)?'trop lent':'dans la cible';
+        if(r.verdict==='dans la cible'&&!(runKind==='easy'&&pct<tg[0])) r.zone=tg[2];}
+      if(b.cat==='test') r.vdot_test=Math.round(vdotFrom(D,T)*10)/10;
+      const fc=b.fc||(b.cat==='continuous'||b.cat==='test'?entry.fc_avg:null);
+      if(fc&&fc>80&&fc<215){r.fc=fc;r.ef=Math.round(v/fc*1000)/1000;}
+      out.blocks.push(r);
+    });
+    // Tendance de l'efficacité (vitesse / FC) face aux séances précédentes du même type
+    const prev=(loadDB().trainings||[]).filter(t=>t.analyse&&t.analyse.run_kind===runKind&&t.date<entry.date&&t.seance_id!==entry.seance_id)
+      .sort((a,b)=>a.date<b.date?1:-1).slice(0,5).map(t=>(t.analyse.blocks.find(x=>x.ef)||{}).ef).filter(Boolean);
+    const cur=(out.blocks.find(x=>x.ef)||{}).ef;
+    if(cur&&prev.length){const m=prev.slice().sort((a,b)=>a-b)[Math.floor(prev.length/2)];out.ef_delta=Math.round((cur/m-1)*1000)/10;out.ef_n=prev.length;}
+    return out.blocks.length?out:null;
+  }
+  function renderAnalyse(a){
+    if(!a) return '';
+    const col=v=>v==='dans la cible'?'var(--ok)':'var(--am)';
+    let h='<div style="margin-top:.5rem;padding:.5rem;border:1px solid var(--bo2);border-radius:8px;font-family:monospace;font-size:11px;line-height:1.55">';
+    h+='<div style="font-weight:700;margin-bottom:.2rem">Analyse Daniels · VDOT '+vd1(a.vdot_ref)+' (5 km du '+esc(a.ref_date)+')</div>';
+    a.blocks.forEach(b=>{
+      h+='<div><b>'+esc(b.label)+'</b> : '+fmt(b.pace_s_km)+'/km = '+String(b.pct).replace('.',',')+' % du VDOT → '+esc(b.zone);
+      if(b.verdict) h+=' · <span style="color:'+col(b.verdict)+'">'+esc(b.verdict)+'</span> (cible '+esc(b.cible)+' : '+fmt(b.cible_allure[0])+'–'+fmt(b.cible_allure[1])+'/km)';
+      if(b.vdot_test) h+=' · VDOT du test '+vd1(b.vdot_test);
+      if(b.ef) h+='<br>&nbsp;&nbsp;Efficacité : '+String(b.ef).replace('.',',')+' m/min par battement (FC '+b.fc+')';
+      h+='</div>';
+    });
+    if(a.ef_delta!=null) h+='<div>Vitesse à FC égale : <b style="color:'+(a.ef_delta>=0?'var(--ok)':'var(--am)')+'">'+(a.ef_delta>0?'+':'')+String(a.ef_delta).replace('.',',')+' %</b> par rapport à '+(a.ef_n>1?'la médiane de tes '+a.ef_n+' dernières séances':'ta dernière séance')+' du même type.</div>';
+    else if(!a.blocks.some(b=>b.ef)) h+='<div style="color:var(--tx3)">Ajoute la FC moyenne des fractions pour suivre ta vitesse à FC égale.</div>';
+    return h+'</div>';
+  }
+  function renderAnalyseCard(){
+    let box=$('pv-analyse'); const card=$('pv-card'); if(!card) return;
+    if(!box){box=document.createElement('div');box.id='pv-analyse';box.style.marginTop='.6rem';card.appendChild(box);}
+    const db=loadDB(); const ref=refVdot();
+    const rows=(db.trainings||[]).filter(t=>t.analyse).sort((a,b)=>a.date<b.date?1:-1).slice(0,8);
+    let h='<div style="font-weight:700;font-size:12px;margin-bottom:.25rem">Analyse course (Daniels)</div><div style="font-family:monospace;font-size:10.5px;line-height:1.6;color:var(--tx2)">';
+    if(ref) h+='Référence : 5 km '+fmt(ref.sec)+' du '+esc(ref.date)+' · VDOT '+vd1(ref.vdot)+' · seuil '+fmt(paceAt(ref.vdot,0.88))+'/km · intervalles '+fmt(paceAt(ref.vdot,0.975))+'–'+fmt(paceAt(ref.vdot,0.95))+'/km<br>';
+    h+=rows.length?rows.map(t=>{const b=t.analyse.blocks.find(x=>x.verdict)||t.analyse.blocks[0];
+      return esc(t.date)+' · '+esc(t.titre||'')+' · '+fmt(b.pace_s_km)+'/km → '+esc(b.zone)+(b.verdict?' ('+esc(b.verdict)+')':'')+(t.analyse.ef_delta!=null?' · FC '+(t.analyse.ef_delta>0?'+':'')+String(t.analyse.ef_delta).replace('.',',')+' %':'');}).join('<br>')
+      :'<span style="color:var(--tx3)">Les séances de course enregistrées depuis le plan apparaîtront ici avec la zone réellement courue.</span>';
+    box.innerHTML=h+'</div>';
+  }
+
   async function loadPlan(){
     if(PLAN_DOC) return PLAN_DOC;
     const r=await fetch(PLAN_URL,{cache:'no-cache'});
@@ -2836,6 +2905,8 @@ window.addEventListener('load',()=>syncAll().then(()=>renderDashboard()));
     const wk=el.closest('.wk');
     const s={id,date:el.dataset.date,slot:el.dataset.slot,kind:el.dataset.kind,minutes:+el.dataset.minutes||0,
       title:txt(el.querySelector('.ss-title')),week:wk?+wk.dataset.week:null,items:[]};
+    const ds=el.dataset, n=k=>+(ds[k]||0);
+    s.runKind=s.kind!=='RUN'?null:ds.runTest==='true'?'test':n('vo2Min')>0||n('vo2M')>0?'vo2':n('thresholdMin')>0||n('thresholdM')>0?'threshold':n('speedMin')>0||n('speedM')>0?'speed':(ds.runKind||'easy');
     const handle=(card,mult,prefix)=>{
       const name=txt(card.querySelector('.step-name')); if(!name||SKIP_CARD.test(name)) return;
       const dose=txt(card.querySelector('.step-dose')); const rest=txt(card.querySelector('.step-rest')).replace(/^Récup\s*/,'');
@@ -2949,6 +3020,7 @@ window.addEventListener('load',()=>syncAll().then(()=>renderDashboard()));
         });
       });
       h+='</div>';
+      if(CUR.kind==='RUN'&&['rep_dist','rep_time','continuous'].includes(it.cat)) h+='<div style="display:flex;gap:.4rem;align-items:center;margin-top:.25rem;font-family:monospace;font-size:10px;color:var(--tx3)">FC moyenne '+(it.cat==='continuous'?'':'des fractions ')+'(option)<input style="'+inStyle+';width:4.5rem" data-i="'+i+'" data-fc="1" inputmode="numeric" placeholder="bpm"></div>';
     });
     const isTest=CUR.items.some(it=>it.cat==='test'&&/5 km/.test(it.dose));
     if(isTest) h+='<label style="display:flex;gap:.4rem;align-items:center;font-family:monospace;font-size:11px;margin-top:.5rem"><input type="checkbox" id="pv-as-test" checked style="width:auto"> Enregistrer aussi comme test 5 km (recalcule les allures du plan)</label>';
@@ -2982,7 +3054,10 @@ window.addEventListener('load',()=>syncAll().then(()=>renderDashboard()));
         if(!o.pace_s_km&&!o.dist_m&&['rep_dist','continuous'].includes(it.cat)&&['RUN','ERGO'].includes(CUR.kind)&&o.time_s===plannedSec(it,r)){delete o.time_s;}
         return o;
       }).filter(o=>Object.keys(o).some(k=>!['tour','planned'].includes(k)));
-      return {label:it.label,name:it.name,key:CUR.kind==='MUSC'?exoKey(it.name):slug(it.name),cat:it.cat,planned:it.dose,rest:it.rest,unit:it.unit,sets};
+      const fcEl=form.querySelector('input[data-i="'+i+'"][data-fc]'); const fc=fcEl?num(fcEl.value):null;
+      const blk={label:it.label,name:it.name,key:CUR.kind==='MUSC'?exoKey(it.name):slug(it.name),cat:it.cat,planned:it.dose,rest:it.rest,unit:it.unit,sets};
+      if(fc) blk.fc=fc;
+      return blk;
     });
   }
 
@@ -3006,7 +3081,7 @@ window.addEventListener('load',()=>syncAll().then(()=>renderDashboard()));
     const blocks=statut==='sautee'?[]:collect();
     const entry={id:Date.now(),date:CUR.date,type:mapType(CUR),duree:statut==='sautee'?0:(dureeS?Math.round(dureeS/60*100)/100:null),duree_s:statut==='sautee'?0:(dureeS||null),rpe:statut==='sautee'?null:rpe,
       qualite:'',comment:$('pv-comment').value.trim(),fc_avg:num($('pv-fc').value),
-      plan:'varsovie',seance_id:CUR.id,semaine:CUR.week,kind:CUR.kind,slot:CUR.slot,titre:CUR.title,statut,blocks};
+      plan:'varsovie',seance_id:CUR.id,semaine:CUR.week,kind:CUR.kind,slot:CUR.slot,titre:CUR.title,statut,blocks,run_kind:CUR.runKind||null};
     // Champs compatibles avec le Bilan et l'historique existants
     const runSets=[];blocks.forEach(b=>{if(['continuous','rep_time','rep_dist','test'].includes(b.cat))b.sets.forEach(x=>runSets.push({...x,cat:b.cat}));});
     if(runSets.length&&['RUN','ERGO'].includes(CUR.kind)){
@@ -3024,6 +3099,7 @@ window.addEventListener('load',()=>syncAll().then(()=>renderDashboard()));
       entry.exercises=Object.values(by).filter(e=>e.series.length);
     }
     entry.local_id=String(entry.id);
+    entry.analyse=analyse(entry,CUR.runKind);
     entry.data=JSON.parse(JSON.stringify(entry));
     fb.textContent='Enregistrement…';
     const db=loadDB(); db.trainings=db.trainings||[]; db.charges=db.charges||[]; db.tests=db.tests||[];
@@ -3052,8 +3128,8 @@ window.addEventListener('load',()=>syncAll().then(()=>renderDashboard()));
     }
     saveDB(db);
     if(typeof showSupabaseSaveStatus==='function') showSupabaseSaveStatus(!!saved,'trainings');
-    fb.innerHTML=saved?'<span style="color:var(--ok)">✅ Séance enregistrée et synchronisée.</span>':'<span style="color:var(--am)">Enregistrée sur cet appareil ; synchronisation Supabase à refaire.</span>';
-    renderList();
+    fb.innerHTML=(saved?'<span style="color:var(--ok)">✅ Séance enregistrée et synchronisée.</span>':'<span style="color:var(--am)">Enregistrée sur cet appareil ; synchronisation Supabase à refaire.</span>')+renderAnalyse(entry.analyse);
+    renderList(); renderAnalyseCard();
   }
 
   function init(){
@@ -3061,7 +3137,7 @@ window.addEventListener('load',()=>syncAll().then(()=>renderDashboard()));
     $('pv-date').value=todayISO();
     $('pv-date').addEventListener('change',renderList);
     loadPlan().then(()=>{
-      renderList();
+      renderList(); try{renderAnalyseCard();}catch(e){}
       const q=new URLSearchParams(location.search).get('seance');
       if(q){ if(typeof showTab==='function') showTab('log'); if(typeof showLogType==='function') showLogType('training'); openSession(q); }
     }).catch(e=>{$('pv-list').innerHTML='<div class="etag etag-warn">Plan Varsovie indisponible ('+esc(e.message)+').</div>';});
@@ -3073,7 +3149,7 @@ window.addEventListener('load',()=>syncAll().then(()=>renderDashboard()));
     const show=(k,v)=>k==='time_s'?fmt(v):k==='pace_s_km'?fmt(item.kind==='ERGO'?v/2:v)+(item.kind==='ERGO'?'/500':'/km'):k==='dist_m'?(v>=1000?(v/1000).toFixed(2)+' km':v+' m'):v;
     return '<div style="margin-top:.75rem"><div style="font-size:12px;font-weight:800;margin-bottom:.35rem">Détail par exercice</div>'+
       (item.blocks||[]).map(b=>'<div style="margin:.35rem 0;font-size:11.5px"><b>'+esc(b.label)+'</b> <span style="color:var(--tx3)">· prévu '+esc(b.planned)+'</span><div style="font-family:monospace;font-size:11px;color:var(--tx2)">'+
-        ((b.sets||[]).map((x,i)=>(x.tour?'T'+x.tour:'#'+(i+1))+' : '+Object.keys(lab).filter(k=>x[k]!=null).map(k=>show(k,x[k])+(k==='kg'||k==='time_s'||k==='dist_m'||k==='pace_s_km'?'':' '+lab[k])).join(' · ')).join('<br>')||'—')+'</div></div>').join('')+'</div>';
+        ((b.sets||[]).map((x,i)=>(x.tour?'T'+x.tour:'#'+(i+1))+' : '+Object.keys(lab).filter(k=>x[k]!=null).map(k=>show(k,x[k])+(k==='kg'||k==='time_s'||k==='dist_m'||k==='pace_s_km'?'':' '+lab[k])).join(' · ')).join('<br>')||'—')+(b.fc?'<br>FC moyenne : '+b.fc:'')+'</div></div>').join('')+renderAnalyse(item.analyse)+'</div>';
   };
   window.pvOpenSession=openSession;
   window.addEventListener('load',()=>setTimeout(()=>{try{renderList();}catch(e){}},4000));
