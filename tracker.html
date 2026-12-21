@@ -2951,6 +2951,7 @@ window.addEventListener('load',()=>syncAll().then(()=>renderDashboard()));
   function fieldsFor(it){
     const k=CUR&&CUR.kind, ergo=k==='ERGO', run=k==='RUN'||ergo, pl=ergo?'allure /500 m':'allure /km';
     if(run&&it.cat==='rep_dist') return [['time','temps'],['pace',pl]];
+    if(k==='VÉLO'&&(it.cat==='rep_dist'||it.cat==='continuous')) return [['time','temps'],['watts','watts (opt.)']];
     if(run&&it.cat==='rep_time') return [['pace',pl]];
     if(run&&it.cat==='continuous') return it.unit==='km'?[['km','km'],['pace',pl]]:[['time','temps'],['pace',pl]];
     return FIELDS[it.cat]||FIELDS.time;
@@ -3020,7 +3021,7 @@ window.addEventListener('load',()=>syncAll().then(()=>renderDashboard()));
         });
       });
       h+='</div>';
-      if(CUR.kind==='RUN'&&['rep_dist','rep_time','continuous'].includes(it.cat)) h+='<div style="display:flex;gap:.4rem;align-items:center;margin-top:.25rem;font-family:monospace;font-size:10px;color:var(--tx3)">FC moyenne '+(it.cat==='continuous'?'':'des fractions ')+'(option)<input style="'+inStyle+';width:4.5rem" data-i="'+i+'" data-fc="1" inputmode="numeric" placeholder="bpm"></div>';
+      if(['RUN','VÉLO'].includes(CUR.kind)&&['rep_dist','rep_time','continuous'].includes(it.cat)) h+='<div style="display:flex;gap:.4rem;align-items:center;margin-top:.25rem;font-family:monospace;font-size:10px;color:var(--tx3)">FC moyenne '+(it.cat==='continuous'?'':'des fractions ')+'(option)<input style="'+inStyle+';width:4.5rem" data-i="'+i+'" data-fc="1" inputmode="numeric" placeholder="bpm"></div>';
     });
     const isTest=CUR.items.some(it=>it.cat==='test'&&/5 km/.test(it.dose));
     if(isTest) h+='<label style="display:flex;gap:.4rem;align-items:center;font-family:monospace;font-size:11px;margin-top:.5rem"><input type="checkbox" id="pv-as-test" checked style="width:auto"> Enregistrer aussi comme test 5 km (recalcule les allures du plan)</label>';
@@ -3051,7 +3052,7 @@ window.addEventListener('load',()=>syncAll().then(()=>renderDashboard()));
         if(o.pace_s_km&&o.time_s&&!o.dist_m){o.dist_m=Math.round(o.time_s/o.pace_s_km*1000);}
         if(o.pace_s_km&&o.dist_m&&!o.time_s){o.time_s=Math.round(o.pace_s_km*o.dist_m/1000);}
         if(o.dist_m&&o.time_s&&!o.pace_s_km){o.pace_s_km=Math.round(o.time_s/o.dist_m*1000);}
-        if(!o.pace_s_km&&!o.dist_m&&['rep_dist','continuous'].includes(it.cat)&&['RUN','ERGO'].includes(CUR.kind)&&o.time_s===plannedSec(it,r)){delete o.time_s;}
+        if(!o.pace_s_km&&!o.dist_m&&!o.watts&&['rep_dist','continuous'].includes(it.cat)&&['RUN','ERGO','VÉLO'].includes(CUR.kind)&&o.time_s===plannedSec(it,r)){delete o.time_s;}
         return o;
       }).filter(o=>Object.keys(o).some(k=>!['tour','planned'].includes(k)));
       const fcEl=form.querySelector('input[data-i="'+i+'"][data-fc]'); const fc=fcEl?num(fcEl.value):null;
@@ -3145,7 +3146,7 @@ window.addEventListener('load',()=>syncAll().then(()=>renderDashboard()));
 
   // Détail d'une séance du plan dans l'historique
   window.pvRenderBlocks=function(item){
-    const lab={time_s:'temps',dist_m:'distance',pace_s_km:'allure',kg:'kg',reps:'reps',rpe:'RPE',poses:'poses',pauses:'pauses',sec:'s'};
+    const lab={time_s:'temps',dist_m:'distance',pace_s_km:'allure',watts:'W',kg:'kg',reps:'reps',rpe:'RPE',poses:'poses',pauses:'pauses',sec:'s'};
     const show=(k,v)=>k==='time_s'?fmt(v):k==='pace_s_km'?fmt(item.kind==='ERGO'?v/2:v)+(item.kind==='ERGO'?'/500':'/km'):k==='dist_m'?(v>=1000?(v/1000).toFixed(2)+' km':v+' m'):v;
     return '<div style="margin-top:.75rem"><div style="font-size:12px;font-weight:800;margin-bottom:.35rem">Détail par exercice</div>'+
       (item.blocks||[]).map(b=>'<div style="margin:.35rem 0;font-size:11.5px"><b>'+esc(b.label)+'</b> <span style="color:var(--tx3)">· prévu '+esc(b.planned)+'</span><div style="font-family:monospace;font-size:11px;color:var(--tx2)">'+
