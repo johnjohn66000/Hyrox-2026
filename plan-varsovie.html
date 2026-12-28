@@ -380,6 +380,63 @@ window.addEventListener('load',()=>{
       });
     });return out;
   }
+  // ── Charges de musculation : dernière séance enregistrée → charge conseillée pour chaque exercice du plan ──
+  const liftKey=n=>norm(String(n||'').split(' — ')[0]);
+  const BODYWEIGHT=/^(tractions|dips)/;
+  const r25=v=>Math.round(v/2.5)*2.5, kgT=v=>v.toLocaleString('fr-FR')+' kg';
+  const frD=d=>d.slice(8,10)+'/'+d.slice(5,7);
+  function liftHistory(db){
+    const out={},bySession={};
+    (Array.isArray(db.trainings)?db.trainings:[]).forEach(raw=>{
+      const tr=unwrap(raw);if(tr.kind!=='MUSC'||!Array.isArray(tr.blocks)||tr.statut==='sautee'||!recent(tr,60))return;
+      tr.blocks.forEach(b=>{
+        if(b.cat!=='force')return;let last=null;
+        const sets=(b.sets||[]).map(x=>{const rpe=num(x.rpe)??last??num(tr.rpe);last=num(x.rpe)??last;return {kg:num(x.kg),reps:num(x.reps)??num(x.planned),rpe};}).filter(x=>x.kg>0&&x.reps>0);
+        if(!sets.length)return;
+        (bySession[tr.seance_id]=bySession[tr.seance_id]||{})[norm(b.name)]=sets;
+        const k=liftKey(b.name),e=out[k];
+        if(!e||tr.date>e.date)out[k]={date:tr.date,sets:sets.slice()};else if(tr.date===e.date)e.sets.push(...sets);
+      });
+    });
+    Object.values(out).forEach(e=>{
+      e.top=e.sets.reduce((a,x)=>x.kg>a.kg?x:a);
+      // Epley avec reps en réserve : une série de 3 à RPE 8 équivaut à un maximum de 5 reps
+      e.rm=Math.max(...e.sets.map(x=>x.kg*(1+(x.reps+Math.min(5,Math.max(0,10-(x.rpe||7))))/30)));
+    });
+    return {last:out,done:bySession};
+  }
+  function setsText(sets){
+    const g=[];sets.forEach(x=>{const p=g[g.length-1];if(p&&p.kg===x.kg&&p.reps===x.reps)p.n++;else g.push({kg:x.kg,reps:x.reps,rpe:x.rpe,n:1});});
+    return g.map(x=>x.n+' × '+x.reps+' à '+kgT(x.kg)+(x.rpe?' (RPE '+String(x.rpe).replace('.',',')+')':'')).join(' · ');
+  }
+  function advise(h,reps,rpe){
+    const kg=h.rm/(1+(reps+10-rpe)/30),cap=h.top.kg*((h.top.rpe||7)<6?1.06:1.1);
+    return r25(Math.min(kg,Math.max(cap,h.top.kg+2.5)));
+  }
+  function renderLifts(ss,hist){
+    if(ss.dataset.kind!=='MUSC')return;
+    const date=ss.dataset.date,done=hist.done[(ss.id||'').replace('seance-','')],tops={};
+    ss.querySelectorAll('.step-card').forEach(card=>{
+      const nm=card.querySelector('.step-name'),ds=card.querySelector('.step-dose'),mt=card.querySelector('.step-meta');if(!nm||!ds)return;
+      const name=nm.textContent.trim(),key=liftKey(name);let html='';
+      if(done){const d=done[norm(name)];if(d)html='Réalisé : <b>'+setsText(d)+'</b>';}
+      else if(date>=todayISO()){
+        const m=ds.textContent.trim().match(/^(\d+)\s*×\s*(\d+)(?!\s*(?:s|m|min)\b)/);if(!m)return;
+        let h=hist.last[key],from='';
+        if(!h&&key==='front squat'&&hist.last['back squat']){const b=hist.last['back squat'];h={date:b.date,rm:b.rm*0.8,top:{kg:999,rpe:8}};from='estimé à 80 % du back squat du '+frD(b.date);}
+        if(!h||h.date>=date)return;
+        const meta=mt?mt.textContent:'',q=meta.match(/RPE\s*(\d+)(?:\s*–\s*(\d+))?/),rpe=q?(+q[1]+(+(q[2]||q[1])))/2:7,reps=+m[2],pc=meta.match(/−(\d+)\s*% de la série haute/);
+        if(!from)from='dernière fois ('+frD(h.date)+') : '+setsText(h.sets);
+        if(BODYWEIGHT.test(key))html=from.charAt(0).toUpperCase()+from.slice(1)+' de lest. Ajuster au RPE.';
+        else{
+          const kg=pc&&tops[key]?r25(tops[key]*(1-pc[1]/100)):advise(h,reps,rpe);
+          if(/série haute/.test(name))tops[key]=kg;
+          html='Charge conseillée ≈ <b>'+kgT(kg)+'</b> · RPE prioritaire<br>'+from.charAt(0).toUpperCase()+from.slice(1);
+        }
+      }
+      if(html){const el=document.createElement('div');el.className='dyn-panel';el.dataset.dynPanel='1';el.innerHTML=html;card.appendChild(el);}
+    });
+  }
   function compute5k(db){
     const ts=(Array.isArray(db.tests)?db.tests:[]).filter(t=>{
       const kind=norm(t.type||t.test||t.name||t.nom||t.label||t.distance).replace(/ /g,'');
@@ -474,9 +531,9 @@ window.addEventListener('load',()=>{
     return {kmLow,kmHigh,minutesLow,minutesHigh,roxKm,cap:limit,status,provisional:!paces.test};
   }
   window.updateDynamicPlanValues=function(){
-    const db=load(DB_KEY),settings=load(SETTINGS_KEY),rms=computeRMs(db),paces=getPaces(db,settings);
+    const db=load(DB_KEY),settings=load(SETTINGS_KEY),rms=computeRMs(db),paces=getPaces(db,settings),lifts=liftHistory(db),sq=lifts.last['back squat'];
     const summary=document.getElementById('dynamic-tracker-summary-line');
-    if(summary)summary.innerHTML=(paces.test?'5 km référence : <b>'+esc(paces.test.sec/60>=1?Math.floor(paces.test.sec/60)+'’'+String(paces.test.sec%60).padStart(2,'0'):paces.test.sec)+'</b> ('+esc(paces.test.date)+') · VDOT Daniels <b>'+esc(String(Math.round(paces.vdot*10)/10).replace('.',','))+'</b>.':'5 km : référence récente manquante ; allures indicatives.')+'<br>Squat et développé couché : estimation depuis les séries de travail (3–8 reps, RPE 7–9, ≤90 jours). Deadlift : au RPE. Charges Pro fixes.';
+    if(summary)summary.innerHTML=(paces.test?'5 km référence : <b>'+esc(paces.test.sec/60>=1?Math.floor(paces.test.sec/60)+'’'+String(paces.test.sec%60).padStart(2,'0'):paces.test.sec)+'</b> ('+esc(paces.test.date)+') · VDOT Daniels <b>'+esc(String(Math.round(paces.vdot*10)/10).replace('.',','))+'</b>.':'5 km : référence récente manquante ; allures indicatives.')+(sq?'<br>Back squat : maximum estimé <b>'+kgT(r25(sq.rm))+'</b> (séance du '+frD(sq.date)+').':'')+'<br>Musculation : charge conseillée calculée depuis ta dernière séance enregistrée du même exercice (kg, reps, RPE, 60 jours maximum). Le RPE reste prioritaire.';
     document.querySelectorAll('.ss').forEach(ss=>{
       ss.querySelectorAll('[data-dyn-panel]').forEach(el=>el.remove());
       const body=ss.querySelector('.ss-body'),kind=ss.dataset.runKind;
@@ -487,6 +544,7 @@ window.addEventListener('load',()=>{
         el.innerHTML=(p.goalRange?'Palier visé : <b>'+rangeText(p.goalRange)+'</b><br>':'')+(p.range?(validated?'Allure HYROX validée : ':p.conditional?'Palier si validé : ':p.goalRange?'Repère depuis le 5 km : ':'Allure indicative : ')+'<b>'+rangeText(p.range)+'</b>':ss.dataset.paceProfile==='extend1000'?'<b>Repère S10 absent : suivre la variante 4×1 000 m.</b>':ss.dataset.paceProfile==='race-primer'?'<b>Allure HYROX non renseignée : suivre la variante facile.</b>':'<b>Allure au RPE prescrit.</b>')+(p.range&&metres&&!p.goalRange?'<br>Par '+metres+' m : <b>'+split(p.range[0]*metres/1000)+' – '+split(p.range[1]*metres/1000)+'</b>':'');
         const anchor=body.querySelector(kind==='easy'?'[data-step-role="easy"]':ss.dataset.paceProfile==='winter-transfer'?'[data-step-role="course"]':ss.dataset.paceProfile==='race-primer'?'[data-step-role="fractions"]':kind==='race'?'[data-step-role="race-guide"], [data-step-role="race"]':'[data-step-role="fractions"]');
         if(anchor)anchor.appendChild(el);else body.insertBefore(el,body.querySelector('.session-notes'));}
+      renderLifts(ss,lifts);
       ss.querySelectorAll('[data-exo][data-pct]').forEach(ex=>{
         const key=ex.dataset.exo,pct=num(ex.dataset.pct),ref=rms[key],el=document.createElement('div');el.className='dyn-panel';el.dataset.dynPanel='1';
         el.innerHTML=ref?'<b>'+Math.round(pct*100)+' % e1RM ≈ '+(Math.round(ref.value*pct/2.5)*2.5).toLocaleString('fr-FR')+' kg</b> · RPE prioritaire.':'<b>'+Math.round(pct*100)+' % e1RM indicatif</b> · sans référence récente : charge au RPE.';

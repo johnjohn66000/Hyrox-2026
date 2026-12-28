@@ -3015,7 +3015,7 @@ window.addEventListener('load',()=>syncAll().then(()=>renderDashboard()));
           if(x[0]==='pace'){h+=timeCell(at);return;}
           let ph='';
           if(x[0]==='km'&&it.unit==='km'&&r.planned){h+='<input style="'+inStyle+'" '+at+' value="'+esc(r.planned)+'" inputmode="decimal">';return;}
-          if(it.cat==='force'&&x[0]==='reps'&&r.planned) ph=r.planned;
+          if(it.cat==='force'&&x[0]==='reps'&&r.planned){h+='<input style="'+inStyle+'" '+at+' value="'+esc(r.planned)+'" inputmode="decimal">';return;}
           if(it.cat==='rep_dist'&&x[0]==='dist') ph='m';
           h+='<input style="'+inStyle+'" '+at+' placeholder="'+esc(ph)+'" inputmode="decimal">';
         });
@@ -3047,6 +3047,9 @@ window.addEventListener('load',()=>syncAll().then(()=>renderDashboard()));
           if(k==='time'||k==='pace'){const t=readTime(form,'[data-i="'+i+'"][data-r="'+j+'"][data-f="'+k+'"]');if(t!=null&&!isNaN(t)&&t>0){if(k==='time')o.time_s=t;else o.pace_s_km=CUR.kind==='ERGO'?t*2:t;}if(isNaN(t))o._bad=true;return;}
           const v=val(i,j,k);if(v==='')return;
           if(k==='km'){o.dist_m=Math.round((num(v)||0)*1000);}else if(k==='dist'){o.dist_m=num(v);}else{o[k]=num(v);}});
+        if(it.cat==='force'&&o.reps==null&&r.planned&&(o.kg||o.rpe)) o.reps=r.planned;
+        // reps préremplies sans charge ni RPE : série non renseignée
+        if(it.cat==='force'&&o.reps===r.planned&&o.kg==null&&o.rpe==null) delete o.reps;
         if(it.cat==='rep_time'&&r.planned&&(o.time_s||o.pace_s_km)){o.dist_m=it.unit==='km'?r.planned*1000:r.planned;}
         if(it.cat==='rep_dist'&&r.planned&&(o.dist_m||o.pace_s_km)&&!o.time_s){o.time_s=plannedSec(it,r);}
         if(o.pace_s_km&&o.time_s&&!o.dist_m){o.dist_m=Math.round(o.time_s/o.pace_s_km*1000);}
