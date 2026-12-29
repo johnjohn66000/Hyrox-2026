@@ -2910,7 +2910,7 @@ window.addEventListener('load',()=>syncAll().then(()=>renderDashboard()));
     const handle=(card,mult,prefix)=>{
       const name=txt(card.querySelector('.step-name')); if(!name||SKIP_CARD.test(name)) return;
       const dose=txt(card.querySelector('.step-dose')); const rest=txt(card.querySelector('.step-rest')).replace(/^Récup\s*/,'');
-      const pd=parseDose(dose); const cat=category(s.kind,name,pd.unit);
+      const pd=parseDose(dose); const mx=s.kind==='SPÉ'?dose.match(/^Max (reps|distance)/):null; const cat=mx?(mx[1]==='reps'?'max_reps':'max_dist'):category(s.kind,name,pd.unit);
       let reps=pd.reps;
       if(cat==='continuous'||cat==='test'||cat==='time'||cat==='farmer'||cat==='wb') reps=[pd.reps.reduce((a,b)=>a+(b||0),0)||pd.reps[0]];
       const rows=[];for(let t=0;t<mult;t++)reps.forEach(v=>rows.push({tour:mult>1?t+1:null,planned:v}));
@@ -2920,7 +2920,7 @@ window.addEventListener('load',()=>syncAll().then(()=>renderDashboard()));
       const grp=row.querySelector(':scope > .step-group');
       if(grp){
         const gt=txt(grp.querySelector('.step-group-title')); if(SKIP_GROUP.test(gt)) return;
-        const m=gt.match(/^(?:Bloc \d+ — )?(\d+) tours/); const mult=m?+m[1]:1; const pre=(gt.match(/^Bloc \d+/)||[''])[0];
+        const m=gt.match(/^(?:Bloc \d+ — )?(\d+) tours/); const mult=m?+m[1]:1; const pre=(gt.match(/^(?:Bloc|Round) \d+/)||[''])[0];
         grp.querySelectorAll('.step-card').forEach(c=>handle(c,mult,pre));
       }else{const c=row.querySelector(':scope > .step-card'); if(c) handle(c,1,'');}
     });
@@ -2937,6 +2937,8 @@ window.addEventListener('load',()=>syncAll().then(()=>renderDashboard()));
     sled:[['time','temps'],['kg','charge kg']],
     farmer:[['time','temps'],['poses','poses']],
     wb:[['time','temps'],['reps','reps valides'],['pauses','pauses']],
+    max_reps:[['reps','reps'],['kg','charge kg']],
+    max_dist:[['dist','mètres'],['kg','charge kg']],
     time:[['time','temps']]
   };
   const inStyle='width:100%;background:var(--bg3);border:1px solid var(--bo2);border-radius:6px;padding:.35rem .4rem;color:var(--tx);font-family:monospace;font-size:12px;outline:none';
